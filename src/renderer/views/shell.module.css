@@ -123,9 +123,9 @@
   color: var(--c-text);
 }
 .navExamText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Long titles wrap onto a second line instead of being cut off. */
+  overflow-wrap: anywhere;
+  padding: 2px 0;
 }
 .navEmpty {
   padding: 12px;
@@ -391,4 +391,33 @@
   font: var(--fs-12) / 1.45 Consolas, 'Cascadia Mono', monospace;
   white-space: pre-wrap;
   user-select: text;
+}
+
+/* Recycle bin at the bottom of the navigation */
+.navFooter {
+  flex: none;
+  border-top: 1px solid var(--c-grid);
+  padding: 4px 0;
+}
+.navCount {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--c-header);
+  color: var(--c-text-2);
+  font-size: var(--fs-12);
+  text-align: center;
+}
+.railSpacer {
+  flex: 1;
+}
+.linkBtn {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--c-accent);
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
 }

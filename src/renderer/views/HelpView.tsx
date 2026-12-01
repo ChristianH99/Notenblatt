@@ -56,7 +56,7 @@ export function HelpView(): React.JSX.Element {
           In Fächern mit Noten 1–6 kann eine Prüfung mit Punkten zusätzlich die <b>Anzahl der Fehler</b> erfassen (Häkchen „Fehlerbewertung“ beim Anlegen
           oder im Kopf der Prüfung). Die Tabelle erhält dann die Spalte „Fehler“ (halbe Fehler möglich, z. B. 3,5) sowie die Teilnoten „Note P.“ (aus den
           Punkten) und „Note F.“ (aus den Fehlern). Die Note der Prüfung ist der gewichtete Mittelwert beider Teilnoten, auf eine Nachkommastelle gerundet nach
-          der Rundung des Fachs; nur sie erscheint in der Notenübersicht. Das Verhältnis Punkte : Fehler (Standard 1 : 1) legen Sie je Fach unter „Gewichtung“
+          der Rundung der Prüfung; nur sie erscheint in der Notenübersicht. Das Verhältnis Punkte : Fehler (Standard 1 : 1) legen Sie je Fach unter „Gewichtung“
           fest.
         </p>
         <p>
@@ -96,8 +96,22 @@ export function HelpView(): React.JSX.Element {
         <h2>Auswertung</h2>
         <p>
           Gewertet werden nur Schüler/innen mit Status „teilgenommen“ und mindestens einem Eintrag. Leere Zellen zählen in einer begonnenen Zeile als 0 Punkte; die Summe
-          erhält dann eine gelbe Markierung. Durchschnitte werden auf zwei Nachkommastellen nach der Rundung des Fachs angezeigt (kaufmännisch, zugunsten der
-          Schülerin bzw. des Schülers oder abgeschnitten).
+          erhält dann eine gelbe Markierung. Der Durchschnitt der Prüfung wird auf zwei Nachkommastellen angezeigt; bei Prüfungen mit Fehlerbewertung
+          nach der <b>Rundung der Prüfung</b> (im Kopf der Prüfung), sonst abgeschnitten bzw. nach der Vorgabe beim Anlegen.
+        </p>
+
+        <h2>Nachschreibtermin</h2>
+        <p>
+          Hat jemand eine Prüfung versäumt, legen Sie im Menü „⋯“ der Prüfung einen <b>Nachschreibtermin</b> an. Eigene Angaben sind nur Datum, Lehrkraft,
+          Aufgaben mit ihren Höchstpunkten und der Punkteschritt; „Punkte je Aufgabe“, Fehlerbewertung, Rundung, Art, Nummer und Kategorie übernimmt er von der
+          Prüfung. Er steht auf derselben Seite unter der Prüfung. Fehlende Schüler/innen sind beim Anlegen schon ausgewählt.
+        </p>
+        <p>
+          Wer nachschreibt, bleibt in der Liste der Prüfung, grau und mit „NT“ markiert; Ergebnisse werden im Nachschreibtermin eingetragen. Verschieben können
+          Sie mit einem Klick auf die Nummer oder einem Rechtsklick auf die Schülerin bzw. den Schüler („Zum Nachschreibtermin …“, „Zurück in die Prüfung“) –
+          nur solange dort noch keine Ergebnisse stehen. Der Nachschreibtermin hat <b>keine eigene Auswertung</b>: Seine Noten zählen zur Prüfung, deren
+          Auswertung (Durchschnitt, Teilnoten, Notenverteilung, „Note 5 und 6“), Notenspiegel und Spalte in der Notenübersicht sie enthalten. Der Notenschlüssel
+          gilt für die Punkte des jeweiligen Termins.
         </p>
 
         <h2>Mündliche Noten, Kategorien und Gesamtdurchschnitt</h2>
@@ -112,14 +126,18 @@ export function HelpView(): React.JSX.Element {
           → (3 · 15 + 9 + 13) / 5 = 13,40.
         </p>
         <p>
-          Die <b>Rundung</b> ist je Fach wählbar und gilt für die Durchschnitte (zwei Nachkommastellen), die Note von Prüfungen mit Fehlerbewertung und die
-          Endnote: kaufmännisch (ab x,5 zur höheren Zahl), bei genau x,5 zugunsten der Schülerin bzw. des Schülers (bei Noten 1–6 also 2,5 → 2) oder
-          abgeschnitten. Gerundet wird immer aus dem exakten Wert. Die <b>Endnote</b> kann auf ganze Noten oder eine Nachkommastelle gerundet oder ganz
-          ausgeblendet werden. Bei Notenpunkten wird x,5 bei beiden Rundungsregeln aufgerundet.
+          Es gibt zwei <b>Rundungen</b>, jeweils kaufmännisch (ab x,5 zur höheren Zahl), bei genau x,5 zugunsten der Schülerin bzw. des Schülers (bei Noten
+          1–6 also 2,5 → 2) oder abgeschnitten. Die <b>Rundung der Prüfung</b> erscheint im Kopf einer Prüfung mit Fehlerbewertung – nur dort wird die Note
+          einer Schülerin bzw. eines Schülers gerundet (aus Punkten und Fehlern); sie gilt auch für den Durchschnitt der Prüfung. Neue Prüfungen übernehmen die
+          Vorgabe „Rundung bei Fehlerbewertung“ aus den Einstellungen. Die <b>Rundung der Endnote</b> (je Fach unter „Gewichtung“) gilt für
+          die Durchschnitte je Kategorie, den Gesamtdurchschnitt (zwei Nachkommastellen) und die Endnote. So können z. B. Prüfungsnoten abgeschnitten und die
+          Endnote kaufmännisch gerundet werden. Gerundet wird immer aus dem exakten Wert. Die <b>Endnote</b> kann auf ganze Noten oder eine Nachkommastelle
+          gerundet oder ganz ausgeblendet werden. Bei Notenpunkten wird x,5 bei beiden Rundungsregeln aufgerundet.
         </p>
         <p>
-          Notensystem (Notenpunkte oder Noten 1–6), Rundung, Gewichte und Kategorien legen Sie je Fach unter „Gewichtung“ fest; alle Prüfungen des Fachs
-          verwenden dieses Notensystem. Die Vorlage in den Einstellungen gilt nur für neu angelegte Fächer – bereits bestehende Fächer ändern sich dadurch nicht.
+          Notensystem (Notenpunkte oder Noten 1–6), Rundung der Endnote, Gewichte und Kategorien legen Sie je Fach unter „Gewichtung“ fest; alle Prüfungen des
+          Fachs verwenden dieses Notensystem. Die Vorlage in den Einstellungen gilt nur für neu angelegte Fächer und Prüfungen – bestehende ändern sich dadurch
+          nicht.
         </p>
         <p>
           <b>Nur die Gesamtpunktzahl erfassen?</b> Schalten Sie „Punkte je Aufgabe“ aus (beim Anlegen oder im Kopf der Prüfung, solange es nur eine Aufgabe
@@ -153,11 +171,18 @@ export function HelpView(): React.JSX.Element {
           Notenblatt arbeitet offline. Die einzige Netzwerkverbindung ist die Suche nach Updates: Dabei fragt Notenblatt bei GitHub die neueste Version ab und lädt
           sie auf Ihren Wunsch herunter. Es werden keine Daten aus Notenblatt übertragen; GitHub sieht nur Ihre IP-Adresse. Die Suche beim Start lässt sich unter
           Einstellungen → Updates abschalten. Es gibt keine Telemetrie und keine Fehlerberichte. Daten verlassen das Gerät nur, wenn Sie selbst exportieren (PDF,
-          CSV oder Datensicherung).
+          Excel, CSV oder Datensicherung).
         </p>
         <p>
-          Die Daten liegen in einer Datei im Benutzerprofil (Einstellungen → Speicherort). Gelöschte Schüler/innen, Klassen, Fächer und Prüfungen werden auch physisch aus der
-          Datei entfernt. Datensicherungen sind immer mit Ihrem Passwort verschlüsselt (AES-256). Bewahren Sie das Passwort sicher auf – ohne Passwort ist keine
+          <b>PDF und Excel mit Kennwort:</b> Beim Speichern als PDF oder Excel-Datei können Sie „Mit Kennwort schützen“ wählen. Die Datei wird dann mit AES-256
+          verschlüsselt (Standard-Kennwortschutz von PDF bzw. „Mit Kennwort verschlüsseln“ von Excel) und lässt sich nur mit dem Kennwort öffnen, z. B. wenn Sie
+          sie per E-Mail versenden. Notenblatt speichert das Kennwort nicht. CSV-Dateien können nicht verschlüsselt werden.
+        </p>
+        <p>
+          Die Daten liegen in einer Datei im Benutzerprofil (Einstellungen → Speicherort). Gelöschte Schüler/innen, Klassen, Fächer und Prüfungen kommen zuerst in
+          den <b>Papierkorb</b> (unten in der Navigation) und lassen sich von dort wiederherstellen. Nach der in den Einstellungen gewählten Dauer (1 Tag bis 2 Jahre,
+          Standard 1 Jahr, oder für immer) oder wenn Sie sie im Papierkorb endgültig löschen, werden sie auch physisch aus der Datei entfernt. Bis dahin stehen sie
+          noch in der Datei und in Datensicherungen. Datensicherungen sind immer mit Ihrem Passwort verschlüsselt (AES-256). Bewahren Sie das Passwort sicher auf – ohne Passwort ist keine
           Wiederherstellung möglich.
         </p>
         <p>

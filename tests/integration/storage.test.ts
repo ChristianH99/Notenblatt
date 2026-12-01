@@ -249,6 +249,12 @@ describe('encryption', () => {
     mgr.repo.deleteStudents(ids);
     mgr.repo.secureCleanup();
     mgr.persist();
+    // Still restorable from the recycle bin …
+    expect(mgr.readSnapshotPlain().includes(Buffer.from(SECRET))).toBe(true);
+    // … gone once the bin is emptied.
+    mgr.repo.emptyTrash();
+    mgr.repo.secureCleanup();
+    mgr.persist();
     expect(mgr.readSnapshotPlain().includes(Buffer.from(SECRET))).toBe(false);
     // disable on a custom folder → plain snapshot stays there
     await mgr.disableEncryption('geheim-123');

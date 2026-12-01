@@ -204,10 +204,11 @@ describe('exam model and CSV with error grading', () => {
   const data: ExamData = {
     exam: {
       id: 1, courseId: 1, classId: 1, kind: 'Schulaufgabe', number: '1', subject: 'Englisch', examDate: '2025-10-01', teacher: '',
-      scheme: 'LIN6', stepQp: 2, notes: '', categoryId: null, entryMode: 'points', errorGrading: true, perTask: true,
+      scheme: 'LIN6', stepQp: 2, notes: '', categoryId: null, entryMode: 'points', errorGrading: true, perTask: true, rounding: 'half_up', parentExamId: null,
     },
     schoolClass: { id: 1, name: '9b', schoolYear: '2025/26', createdAt: '', updatedAt: '' },
     course,
+    resits: [],
     tasks: [{ id: 1, examId: 1, position: 0, label: '1', maxQp: 80 }],
     students: [
       { id: 1, classId: 1, lastName: 'Albers', firstName: 'A', nr: 1, status: 'present' },

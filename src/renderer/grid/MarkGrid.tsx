@@ -7,10 +7,12 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildExamModel } from '@shared/examModel';
 import { formatMark, markGroup, markVerbal, parseMark } from '@shared/grading/marks';
 import { formatHundredths } from '@shared/parse/number';
-import type { ExamData, MarkChange } from '@shared/types';
+import type { ExamData, ExamStudent, MarkChange } from '@shared/types';
 import { call } from '../api';
 import { Menu, type MenuItem } from '../components/ui';
-import { applyLocalMarks, examWrite, flash, pushUndo } from '../store';
+import { applyLocalMarks, examWrite, flash, pushUndo, setActiveSheet } from '../store';
+import { blockedText, idPrefix, resitMenuItems, rowHasResults } from './resitRows';
+import { fitWidth } from '../textWidth';
 import s from './grid.module.css';
 
 const cx = (...c: (string | false | null | undefined)[]): string => c.filter(Boolean).join(' ');
@@ -20,6 +22,9 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
   const { students } = exam;
   const scheme = exam.exam.scheme;
   const examId = exam.exam.id;
+  /** DOM ids of a resit's grid get a prefix (the main grid keeps the plain ids). */
+  const P = idPrefix(exam);
+  const blocked = (st: ExamStudent): string | null => blockedText(model, st);
   const n = students.length;
   const [focus, setFocus] = useState(0);
   const [edit, setEdit] = useState<{ r: number; value: string } | null>(null);
@@ -38,8 +43,8 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       return;
     }
     if (!active.current) return;
-    document.getElementById(`mark-${focus}`)?.focus();
-  }, [focus, edit]);
+    document.getElementById(`${P}mark-${focus}`)?.focus();
+  }, [focus, edit, P]);
 
   const valueAt = (r: number): number | null => model.marks[r] ?? null;
   const textAt = (r: number): string => {
@@ -52,7 +57,7 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       .map((c) => ({ ...c, before: valueAt(students.findIndex((x) => x.id === c.studentId)) }))
       .filter((c) => c.before !== c.value);
     if (!real.length) return;
-    applyLocalMarks(real);
+    applyLocalMarks(real, examId);
     pushUndo(examId, { kind: 'marks', changes: real.map((c) => ({ studentId: c.studentId, before: c.before, after: c.value })) });
     void examWrite(call('marks.set', { examId, changes: real.map((c) => ({ studentId: c.studentId, value: c.value })) }));
   };
@@ -60,8 +65,9 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
   const commit = (r: number, raw: string): boolean => {
     const st = students[r];
     if (!st) return true;
-    if (st.status === 'absent') {
-      flash(`${st.lastName}, ${st.firstName} fehlt – keine Eingabe möglich.`);
+    const why = blocked(st);
+    if (why) {
+      flash(why);
       return false;
     }
     const p = parseMark(raw, scheme);
@@ -75,8 +81,9 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
 
   const startEdit = (r: number, value: string | null): void => {
     const st = students[r];
-    if (st?.status === 'absent') {
-      flash(`${st.lastName}, ${st.firstName} fehlt – keine Eingabe möglich.`);
+    const why = st ? blocked(st) : null;
+    if (why) {
+      flash(why);
       return;
     }
     active.current = true;
@@ -150,7 +157,7 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       if (valueAt(focus) !== null) commit(focus, '');
     } else if ((k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) && students[focus]) {
       e.preventDefault();
-      const el = document.getElementById(`nr-${focus}`);
+      const el = document.getElementById(`${P}nr-${focus}`);
       if (el) setRowMenu({ r: focus, el });
     } else if (k.length === 1 && !e.altKey && k !== ' ') {
       e.preventDefault();
@@ -183,20 +190,28 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     const st = students[r];
     if (!st) return [];
     const set = (status: 'present' | 'absent'): void => void examWrite(call('participation.set', { examId, studentId: st.id, status }));
+    const moved = model.moved.has(st.id);
     return [
-      { label: 'Teilgenommen', disabled: st.status === 'present', onSelect: () => set('present') },
-      { label: 'Fehlt', disabled: st.status === 'absent', onSelect: () => set('absent') },
+      { label: 'Teilgenommen', disabled: moved || st.status === 'present', onSelect: () => set('present') },
+      { label: 'Fehlt', disabled: moved || st.status === 'absent', onSelect: () => set('absent') },
+      ...resitMenuItems(exam, model, st, rowHasResults(model, r)),
     ];
   };
 
   const st = model.stats;
+  const isResit = exam.exam.parentExamId !== null;
+  // Number column wider while a row carries a "fehlt" or "NT" tag.
+  const NR = students.some((x) => x.status === 'absent' || model.moved.has(x.id)) ? 76 : 44;
+  // Name columns as wide as the longest name (never cut off).
+  const NAME = fitWidth(students.map((x) => x.lastName), 13, 160, 13);
+  const FIRST = fitWidth(students.map((x) => x.firstName), 13, 130, 13);
   return (
-    <div className={s.scroller} onKeyDown={onKey} data-testid="grid-scroller">
-      <table className={s.table} role="grid" aria-label="Notentabelle" style={{ width: 44 + 160 + 130 + 90 + 130 }}>
+    <div className={s.scroller} onKeyDown={onKey} onFocus={() => setActiveSheet(examId)} data-testid="grid-scroller">
+      <table className={s.table} role="grid" aria-label="Notentabelle" style={{ width: NR + NAME + FIRST + 90 + 130 }}>
         <colgroup>
-          <col style={{ width: 44 }} />
-          <col style={{ width: 160 }} />
-          <col style={{ width: 130 }} />
+          <col style={{ width: NR }} />
+          <col style={{ width: NAME }} />
+          <col style={{ width: FIRST }} />
           <col style={{ width: 90 }} />
           <col style={{ width: 130 }} />
         </colgroup>
@@ -205,10 +220,10 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             <th className={cx(s.stickyL, s.rowLabel)} style={{ left: 0 }}>
               Nr
             </th>
-            <th className={s.stickyL} style={{ left: 44, textAlign: 'left' }}>
+            <th className={s.stickyL} style={{ left: NR, textAlign: 'left' }}>
               Name
             </th>
-            <th className={cx(s.stickyL, s.lastLeft)} style={{ left: 204, textAlign: 'left' }}>
+            <th className={cx(s.stickyL, s.lastLeft)} style={{ left: NR + NAME, textAlign: 'left' }}>
               Vorname
             </th>
             <th className={s.rowLabel}>{scheme === 'NP15' ? 'NP' : 'Note'}</th>
@@ -219,33 +234,48 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
           {students.map((stu, r) => {
             const v = valueAt(r);
             const rr = st.rows[r];
-            const absent = stu.status === 'absent';
+            const moved = model.moved.has(stu.id);
+            const absent = !moved && stu.status === 'absent';
             const focused = focus === r;
             const editing = edit?.r === r;
             return (
-              <tr key={stu.id} role="row" className={cx(absent && s.absent, focused && s.rowActive)}>
+              <tr
+                key={stu.id}
+                role="row"
+                className={cx((absent || moved) && s.absent, moved && s.moved, focused && s.rowActive)}
+                data-student={stu.id}
+                data-moved={moved || undefined}
+                onContextMenu={(e) => {
+                  // Right click anywhere on the row: the same menu as the number (status, resit).
+                  e.preventDefault();
+                  if (edit) return;
+                  const el = document.getElementById(`${P}nr-${r}`);
+                  if (el) setRowMenu({ r, el });
+                }}
+              >
                 <td className={cx(s.stickyL, s.nr)} style={{ left: 0 }} role="rowheader">
                   <button
                     type="button"
-                    id={`nr-${r}`}
+                    id={`${P}nr-${r}`}
                     className={s.nrBtn}
                     tabIndex={-1}
-                    aria-label={`Nr. ${stu.nr}, Status: ${absent ? 'fehlt' : 'teilgenommen'}`}
+                    aria-label={`Nr. ${stu.nr}, Status: ${moved ? 'Nachschreibtermin' : absent ? 'fehlt' : 'teilgenommen'}`}
                     aria-haspopup="menu"
                     onClick={(e) => setRowMenu(rowMenu?.r === r ? null : { r, el: e.currentTarget })}
                   >
                     {absent && <span className={s.absentTag}>fehlt</span>}
+                    {moved && <span className={s.absentTag}>NT</span>}
                     {stu.nr}
                   </button>
                 </td>
-                <td className={cx(s.stickyL, s.name)} style={{ left: 44 }}>
+                <td className={cx(s.stickyL, s.name)} style={{ left: NR }}>
                   {stu.lastName}
                 </td>
-                <td className={cx(s.stickyL, s.name, s.lastLeft)} style={{ left: 204 }}>
+                <td className={cx(s.stickyL, s.name, s.lastLeft)} style={{ left: NR + NAME }}>
                   {stu.firstName}
                 </td>
                 <td
-                  id={`mark-${r}`}
+                  id={`${P}mark-${r}`}
                   role="gridcell"
                   tabIndex={focused ? 0 : -1}
                   aria-selected={focused}
@@ -260,7 +290,7 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
                   }}
                   onDoubleClick={() => startEdit(r, null)}
                 >
-                  {absent ? '–' : v === null ? '' : formatMark(v, scheme)}
+                  {moved ? '→ NT' : absent ? '–' : v === null ? '' : formatMark(v, scheme)}
                   {editing && (
                     <input
                       ref={inputRef}
@@ -287,13 +317,14 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             );
           })}
         </tbody>
+        {!isResit && (
         <tfoot>
           <tr role="row">
             <th colSpan={3} className={cx(s.stickyL, s.lastLeft)} style={{ left: 0 }}>
               Durchschnitt
             </th>
-            <td className={cx('num', s.result)} id="avg-grade">
-              {st.gradeAvgHundredths === null ? '' : formatHundredths(st.gradeAvgHundredths)}
+            <td className={cx('num', s.result)} id={`${P}avg-grade`}>
+              {model.combined.gradeAvgHundredths === null ? '' : formatHundredths(model.combined.gradeAvgHundredths)}
             </td>
             <td />
           </tr>
@@ -302,11 +333,12 @@ export function MarkGrid({ exam }: { exam: ExamData }): React.JSX.Element {
               mitgeschrieben
             </th>
             <td className="num">
-              {st.participants} / {st.listed}
+              {model.combined.participants} / {model.combined.listed}
             </td>
             <td />
           </tr>
         </tfoot>
+        )}
       </table>
       {rowMenu && <Menu anchor={rowMenu.el} label="Status" items={rowItems(rowMenu.r)} onClose={() => setRowMenu(null)} />}
     </div>

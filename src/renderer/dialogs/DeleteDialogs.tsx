@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { examTitle } from '@shared/labels';
+import { examTitle, RESIT_LABEL } from '@shared/labels';
 import type { ClassDeletionInfo, CourseDeletionInfo, StudentDeletionInfo } from '@shared/types';
 import { call } from '../api';
 import { Button, Dialog, Field, TextInput } from '../components/ui';
-import { bumpVersion, clearAllUndo, navigate, openExam, refreshTree, saveOk, setSetting, useStore } from '../store';
+import { bumpVersion, clearAllUndo, flash, navigate, openExam, refreshTree, saveOk, setSetting, sheetOf, useStore } from '../store';
 
 const n = (v: number, one: string, many: string): string => `${v} ${v === 1 ? one : many}`;
 
@@ -20,6 +20,7 @@ export function DeleteStudentsDialog({ ids, onClose }: { ids: number[]; onClose:
     bumpVersion();
     const exam = useStore.getState().exam;
     if (exam) await openExam(exam.exam.id, { remember: false });
+    flash(ids.length === 1 ? 'In den Papierkorb verschoben' : `${ids.length} Schüler/innen in den Papierkorb verschoben`, 'info');
     onClose();
   };
 
@@ -32,7 +33,7 @@ export function DeleteStudentsDialog({ ids, onClose }: { ids: number[]; onClose:
       footer={
         <>
           <Button type="submit" variant="danger" disabled={!info}>
-            Endgültig löschen
+            In den Papierkorb
           </Button>
           <Button onClick={onClose}>Abbrechen</Button>
         </>
@@ -44,15 +45,15 @@ export function DeleteStudentsDialog({ ids, onClose }: { ids: number[]; onClose:
           <b>
             {one.lastName}, {one.firstName}
           </b>{' '}
-          und alle zugehörigen Ergebnisse ({n(info.scores, 'Eintrag', 'Einträge')} in {n(info.exams, 'Prüfung', 'Prüfungen')}) endgültig löschen? Dies kann nicht
-          rückgängig gemacht werden.
+          und alle zugehörigen Ergebnisse ({n(info.scores, 'Eintrag', 'Einträge')} in {n(info.exams, 'Prüfung', 'Prüfungen')}) löschen? Sie kommen in den Papierkorb
+          und lassen sich von dort wiederherstellen.
         </p>
       )}
       {info && !one && (
         <>
           <p>
             {info.students.length} Schüler/innen und alle zugehörigen Ergebnisse ({n(info.scores, 'Eintrag', 'Einträge')} in {n(info.exams, 'Prüfung', 'Prüfungen')})
-            endgültig löschen? Dies kann nicht rückgängig gemacht werden.
+            löschen? Sie kommen in den Papierkorb und lassen sich von dort wiederherstellen.
           </p>
           <ul style={{ margin: 0, maxHeight: 160, overflow: 'auto' }}>
             {info.students.map((s) => (
@@ -90,6 +91,7 @@ export function DeleteClassDialog({ classId, onClose }: { classId: number; onClo
     const r = st.route;
     const courseGone = r.view === 'course' && courses.some((k) => k.id === r.courseId);
     if (examGone || courseGone || (st.route.view === 'class' && st.route.classId === classId)) navigate({ view: 'home' });
+    flash(`Klasse „${info?.name ?? ''}“ in den Papierkorb verschoben`, 'info');
     onClose();
   };
 
@@ -101,7 +103,7 @@ export function DeleteClassDialog({ classId, onClose }: { classId: number; onClo
       footer={
         <>
           <Button type="submit" variant="danger" disabled={!match}>
-            Endgültig löschen
+            In den Papierkorb
           </Button>
           <Button onClick={onClose}>Abbrechen</Button>
         </>
@@ -110,7 +112,7 @@ export function DeleteClassDialog({ classId, onClose }: { classId: number; onClo
       {info && (
         <>
           <p>
-            Die Klasse <b>{info.name}</b> wird mit allen Daten endgültig gelöscht:
+            Die Klasse <b>{info.name}</b> wird mit allen Daten in den Papierkorb verschoben:
           </p>
           <ul style={{ margin: 0 }}>
             <li>{n(info.students, 'Schüler/in', 'Schüler/innen')}</li>
@@ -118,7 +120,7 @@ export function DeleteClassDialog({ classId, onClose }: { classId: number; onClo
             <li>{n(info.exams, 'Prüfung', 'Prüfungen')}</li>
             <li>{n(info.scores, 'Punkteeintrag', 'Punkteeinträge')}</li>
           </ul>
-          <p>Dies kann nicht rückgängig gemacht werden.</p>
+          <p>Aus dem Papierkorb lässt sie sich wiederherstellen, bis er geleert wird.</p>
           <Field label={`Geben Sie zur Bestätigung den Klassennamen „${info.name}“ ein`} htmlFor="del-class-name">
             <TextInput id="del-class-name" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />
           </Field>
@@ -144,6 +146,7 @@ export function DeleteCourseDialog({ courseId, onClose }: { courseId: number; on
     bumpVersion();
     const examGone = st.exam && st.exam.exam.courseId === courseId;
     if (examGone || (st.route.view === 'course' && st.route.courseId === courseId)) navigate(course ? { view: 'class', classId: course.classId } : { view: 'home' });
+    flash(`Fach „${info?.subject ?? ''}“ in den Papierkorb verschoben`, 'info');
     onClose();
   };
 
@@ -155,7 +158,7 @@ export function DeleteCourseDialog({ courseId, onClose }: { courseId: number; on
       footer={
         <>
           <Button type="submit" variant="danger" disabled={!info}>
-            Endgültig löschen
+            In den Papierkorb
           </Button>
           <Button onClick={onClose}>Abbrechen</Button>
         </>
@@ -165,9 +168,9 @@ export function DeleteCourseDialog({ courseId, onClose }: { courseId: number; on
         <>
           <p>
             Das Fach <b>{info.subject}</b> der Klasse {info.className} wird mit {n(info.exams, 'Prüfung', 'Prüfungen')} und{' '}
-            {n(info.scores, 'Eintrag', 'Einträgen')} endgültig gelöscht. Die Schüler/innen bleiben in der Klasse.
+            {n(info.scores, 'Eintrag', 'Einträgen')} in den Papierkorb verschoben. Die Schüler/innen bleiben in der Klasse.
           </p>
-          <p>Dies kann nicht rückgängig gemacht werden.</p>
+          <p>Aus dem Papierkorb lässt es sich wiederherstellen, bis er geleert wird.</p>
         </>
       )}
     </Dialog>
@@ -175,35 +178,49 @@ export function DeleteCourseDialog({ courseId, onClose }: { courseId: number; on
 }
 
 export function DeleteExamDialog({ examId, onClose }: { examId: number; onClose: () => void }): React.JSX.Element {
-  const exam = useStore((s) => s.exam);
-  const title = exam && exam.exam.id === examId ? examTitle(exam.exam) : 'diese Prüfung';
-  const entries = exam && exam.exam.id === examId ? exam.scores.length : 0;
+  const page = useStore((s) => s.exam);
+  const sheet = sheetOf(page, examId);
+  const resit = sheet !== null && sheet.exam.parentExamId !== null;
+  const title = sheet ? examTitle(sheet.exam) : 'diese Prüfung';
+  const sheets = sheet ? [sheet, ...sheet.resits] : [];
+  const entries = sheets.reduce((a, d) => a + d.scores.length + d.marks.length + d.totals.length + d.errors.length, 0);
   const submit = async (): Promise<void> => {
     if (!(await saveOk(call('exams.delete', { id: examId })))) return;
-    if (useStore.getState().settings.lastExamId === examId) await setSetting('lastExamId', null);
-    const courseId = exam?.exam.courseId;
     const st = useStore.getState();
-    useStore.setState({ undo: { ...st.undo, [examId]: [] }, redo: { ...st.redo, [examId]: [] } });
+    const cleared = Object.fromEntries(sheets.map((d) => [d.exam.id, []]));
+    useStore.setState({ undo: { ...st.undo, ...cleared }, redo: { ...st.redo, ...cleared } });
     await refreshTree();
     onClose();
+    if (resit && page) {
+      // The students of the resit are back in the exam.
+      await openExam(page.exam.id, { remember: false });
+      flash(`${RESIT_LABEL} in den Papierkorb verschoben`, 'info');
+      return;
+    }
+    if (useStore.getState().settings.lastExamId === examId) await setSetting('lastExamId', null);
+    const courseId = sheet?.exam.courseId;
     navigate(courseId ? { view: 'course', courseId } : { view: 'home' });
+    flash('Prüfung in den Papierkorb verschoben', 'info');
   };
   return (
     <Dialog
-      title="Prüfung löschen"
+      title={resit ? `${RESIT_LABEL} löschen` : 'Prüfung löschen'}
       onClose={onClose}
       onSubmit={() => void submit()}
       footer={
         <>
           <Button type="submit" variant="danger">
-            Endgültig löschen
+            In den Papierkorb
           </Button>
           <Button onClick={onClose}>Abbrechen</Button>
         </>
       }
     >
       <p>
-        <b>{title}</b> mit allen Aufgaben und {n(entries, 'Punkteeintrag', 'Punkteeinträgen')} endgültig löschen? Dies kann nicht rückgängig gemacht werden.
+        <b>{title}</b> mit allen Aufgaben und {n(entries, 'Eintrag', 'Einträgen')}
+        {!resit && sheet && sheet.resits.length > 0 ? ` (einschließlich ${n(sheet.resits.length, RESIT_LABEL, 'Nachschreibterminen')})` : ''} löschen?
+        {resit ? ' Die Schüler/innen des Nachschreibtermins gehören dann wieder zur Prüfung.' : ''} Die Prüfung kommt in den Papierkorb und lässt sich von dort
+        wiederherstellen.
       </p>
     </Dialog>
   );

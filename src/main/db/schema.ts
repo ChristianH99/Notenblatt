@@ -267,6 +267,28 @@ export const MIGRATIONS: Migration[] = [
   `
   ALTER TABLE exam ADD COLUMN per_task INTEGER NOT NULL DEFAULT 1 CHECK (per_task IN (0,1));
   `,
+  // 7 — rounding per exam, resits and the recycle bin.
+  //     rounding: the exam's own rule for its average and the combined grade of error grading.
+  //     Existing exams take their course's current rule, so no result changes; the course's
+  //     rule keeps applying to the averages per category, the overall average and the final mark.
+  //     parent_exam_id: a resit ("Nachschreibtermin") belongs to its main exam.
+  //     trash: deleted classes, courses, students and exams with all their rows (JSON), until
+  //     they are restored or erased.
+  `
+  ALTER TABLE exam ADD COLUMN rounding TEXT NOT NULL DEFAULT 'truncate' CHECK (rounding IN ('half_up','half_favor','truncate'));
+  UPDATE exam SET rounding = (SELECT c.rounding FROM course c WHERE c.id = exam.course_id);
+  ALTER TABLE exam ADD COLUMN parent_exam_id INTEGER REFERENCES exam(id) ON DELETE CASCADE;
+  CREATE INDEX exam_parent ON exam(parent_exam_id);
+  CREATE TABLE trash (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('class','course','student','exam')),
+    title TEXT NOT NULL,
+    context TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT NOT NULL DEFAULT ${NOW},
+    payload TEXT NOT NULL
+  );
+  CREATE INDEX trash_deleted ON trash(deleted_at);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

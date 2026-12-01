@@ -3,12 +3,16 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, type IpcMainInvokeEvent } from 'electron';
 import type { ApiArg, ApiMethod, ApiMethods, ApiResponse } from '@shared/api';
 import { examCsv } from '@shared/csv';
+import { examWorkbook, overviewWorkbook } from '@shared/exportTables';
 import { clean, exportBaseName } from '@shared/labels';
 import { overviewCsv } from '@shared/overview';
 import type { ExamData } from '@shared/types';
 import { BackupError } from '../backup/crypto';
 import { DbManager } from '../db/manager';
-import { UserError } from '../db/repo';
+import { ROUNDING_RULES, TRASH_RETENTIONS, UserError } from '../db/repo';
+import { encryptOfficeFile } from '../export/officeCrypto';
+import { encryptPdf } from '../export/pdfEncrypt';
+import { writeXlsx } from '../export/xlsx';
 import { markPrintReady, printToPdf, printWithDialog, type PrintDeps } from '../print/print';
 import { readConfig, updateConfig } from '../storage/config';
 import type { Updater } from '../update/updater';
@@ -42,7 +46,23 @@ async function scrubClipboard(needles: string[]): Promise<void> {
 
 export function createImpl(ctx: HandlerContext): Impl {
   const repo = (): ReturnType<DbManager['open']> => ctx.mgr.repo;
-  const examData = (id: number): ExamData => repo().getExamData(id);
+  /** One sheet: an exam (with its resits) or a single resit. */
+  const sheet = (id: number): ExamData => repo().getExamData(id);
+  /** The page an exam is shown on: its main exam with all resits (what every exam mutation returns). */
+  const examData = (id: number): ExamData => {
+    const d = repo().getExamData(id);
+    return d.exam.parentExamId === null ? d : repo().getExamData(d.exam.parentExamId);
+  };
+  /** Excel file, optionally encrypted with a password. */
+  const xlsxFile = (sheets: Parameters<typeof writeXlsx>[0], password: string | null): Buffer => {
+    const pkg = writeXlsx(sheets);
+    return password === null ? pkg : encryptOfficeFile(pkg, password);
+  };
+  /** After erasing from the recycle bin: physical erasure, and the names off the clipboard. */
+  const eraseCleanup = async (names: string[]): Promise<void> => {
+    repo().secureCleanup();
+    await scrubClipboard(names);
+  };
   let backupPath: string | null = null;
   let backupPayload: Buffer | null = null;
 
@@ -147,13 +167,16 @@ export function createImpl(ctx: HandlerContext): Impl {
         value = JSON.stringify(r.data);
       }
       if (key === 'defaultGradingSystem' && value !== 'NP15' && value !== 'LIN6') throw new UserError('Ungültiges Notensystem.');
-      if (key === 'defaultRounding' && !['half_up', 'half_favor', 'truncate'].includes(value ?? '')) throw new UserError('Ungültige Rundung.');
+      if ((key === 'defaultRounding' || key === 'defaultExamRounding') && !(ROUNDING_RULES as readonly string[]).includes(value ?? '')) throw new UserError('Ungültige Rundung.');
+      if (key === 'trashRetention' && !(TRASH_RETENTIONS as readonly string[]).includes(value ?? '')) throw new UserError('Ungültige Aufbewahrungsdauer.');
       if ((key === 'defaultRoundingDigits' || key === 'defaultShowFinal') && value !== '0' && value !== '1') throw new UserError('Ungültige Einstellung.');
       if ((key === 'defaultPointsWeightC' || key === 'defaultErrorsWeightC') && !/^\d{1,5}$/.test(value ?? '')) throw new UserError('Ungültige Gewichtung.');
       if ((key === 'defaultPointsWeightC' || key === 'defaultErrorsWeightC') && (Number(value) < 1 || Number(value) > 10000)) {
         throw new UserError('Die Gewichtung muss zwischen 0,01 und 100 liegen.');
       }
       repo().setSetting(key, value);
+      // A shorter retention applies to what is already in the bin.
+      if (key === 'trashRetention' && repo().purgeTrash() > 0) repo().secureCleanup();
       return repo().getSettings();
     },
     'classes.tree': () => repo().classTree(),
@@ -164,7 +187,6 @@ export function createImpl(ctx: HandlerContext): Impl {
     'classes.delete': async ({ id }) => {
       const names = repo().listStudents(id).map((s) => s.lastName);
       repo().deleteClass(id);
-      repo().secureCleanup();
       await scrubClipboard(names);
       log('info', 'CLASS_DELETED', { id });
     },
@@ -173,7 +195,6 @@ export function createImpl(ctx: HandlerContext): Impl {
     'courses.deletionInfo': ({ id }) => repo().courseDeletionInfo(id),
     'courses.delete': ({ id }) => {
       repo().deleteCourse(id);
-      repo().secureCleanup();
       log('info', 'COURSE_DELETED', { id });
     },
     'courses.setMember': ({ id, studentId, member }) => {
@@ -208,6 +229,14 @@ export function createImpl(ctx: HandlerContext): Impl {
       fs.writeFileSync(file, overviewCsv(d), 'utf8');
       return file;
     },
+    'output.overviewXlsx': async ({ courseId, password }) => {
+      const d = repo().overview(courseId);
+      const safe = [clean(d.schoolClass.name), clean(d.course.subject)].filter((x) => x !== '').join('_');
+      const file = await saveDialog(`Notenuebersicht_${safe}_${d.schoolClass.schoolYear.replace('/', '-')}.xlsx`, [{ name: 'Excel-Arbeitsmappe', extensions: ['xlsx'] }]);
+      if (!file) return null;
+      fs.writeFileSync(file, xlsxFile(overviewWorkbook(d), password));
+      return file;
+    },
     'storage.info': () => ctx.mgr.info(),
     'storage.chooseDir': async () => {
       const win = ctx.mainWindow();
@@ -234,11 +263,10 @@ export function createImpl(ctx: HandlerContext): Impl {
     'students.delete': async ({ ids }) => {
       const names = repo().studentDeletionInfo(ids).students.map((s) => s.lastName);
       repo().deleteStudents(ids);
-      repo().secureCleanup();
       await scrubClipboard(names);
       log('info', 'STUDENTS_DELETED', { count: ids.length });
     },
-    'exams.get': ({ id }) => (repo().examExists(id) ? examData(id) : null),
+    'exams.get': ({ id }) => (repo().examExists(id) ? sheet(id) : null),
     'exams.create': (input) => repo().createExam(input),
     'exams.update': ({ id, patch }) => {
       repo().updateExam(id, patch);
@@ -247,10 +275,43 @@ export function createImpl(ctx: HandlerContext): Impl {
     'exams.duplicate': ({ id }) => repo().duplicateExam(id),
     'exams.delete': ({ id }) => {
       repo().deleteExam(id);
-      repo().secureCleanup();
       log('info', 'EXAM_DELETED', { id });
     },
     'exams.all': () => repo().allExams(),
+    'exams.createResit': (input) => {
+      const resitId = repo().createResit(input);
+      return { data: examData(resitId), resitId };
+    },
+    'exams.moveToResit': ({ resitId, studentIds }) => {
+      repo().moveToResit(resitId, studentIds);
+      return examData(resitId);
+    },
+    'exams.moveBack': ({ resitId, studentIds }) => {
+      repo().moveBackFromResit(resitId, studentIds);
+      return examData(resitId);
+    },
+    'trash.list': () => repo().trashItems(),
+    'trash.restore': ({ id }) => {
+      const r = repo().restoreTrash(id);
+      log('info', 'TRASH_RESTORED', { id });
+      return r;
+    },
+    'trash.erase': async ({ id }) => {
+      await eraseCleanup(repo().eraseTrash(id));
+      log('info', 'TRASH_ERASED', { id });
+    },
+    'trash.empty': async () => {
+      await eraseCleanup(repo().emptyTrash());
+      log('info', 'TRASH_EMPTIED', {});
+    },
+    'trash.purge': () => {
+      const n = repo().purgeTrash();
+      if (n > 0) {
+        repo().secureCleanup();
+        log('info', 'TRASH_PURGED', { count: n });
+      }
+      return n;
+    },
     'tasks.add': ({ examId, position }) => {
       const taskId = repo().addTask(examId, position);
       return { data: examData(examId), taskId };
@@ -276,22 +337,37 @@ export function createImpl(ctx: HandlerContext): Impl {
       return examData(examId);
     },
     'output.print': async ({ examId, mode }) => {
-      examData(examId);
+      sheet(examId);
       await printWithDialog(ctx.print, examId, mode);
     },
-    'output.pdf': async ({ examId, mode }) => {
-      const d = examData(examId);
+    'output.pdf': async ({ examId, mode, password }) => {
+      const d = sheet(examId);
       const file = await saveDialog(`${exportBaseName(d.exam, d.schoolClass.name, PRINT_SUFFIX[mode])}.pdf`, [{ name: 'PDF', extensions: ['pdf'] }]);
       if (!file) return null;
-      const pdf = await printToPdf(ctx.print, examId, mode);
+      let pdf = await printToPdf(ctx.print, examId, mode);
+      if (password !== null) {
+        try {
+          pdf = encryptPdf(pdf, password);
+        } catch (e) {
+          log('error', 'PDF_ENCRYPT_FAILED', { code: (e as Error).message });
+          throw new UserError('Die PDF-Datei konnte nicht mit einem Kennwort geschützt werden. Es wurde nichts gespeichert.');
+        }
+      }
       fs.writeFileSync(file, pdf);
       return file;
     },
     'output.csv': async ({ examId }) => {
-      const d = examData(examId);
+      const d = sheet(examId);
       const file = await saveDialog(`${exportBaseName(d.exam, d.schoolClass.name)}.csv`, [{ name: 'CSV (Excel)', extensions: ['csv'] }]);
       if (!file) return null;
       fs.writeFileSync(file, examCsv(d), 'utf8');
+      return file;
+    },
+    'output.xlsx': async ({ examId, password }) => {
+      const d = sheet(examId);
+      const file = await saveDialog(`${exportBaseName(d.exam, d.schoolClass.name)}.xlsx`, [{ name: 'Excel-Arbeitsmappe', extensions: ['xlsx'] }]);
+      if (!file) return null;
+      fs.writeFileSync(file, xlsxFile(examWorkbook(d), password));
       return file;
     },
     'print.ready': (_a, e) => markPrintReady(e.sender),
@@ -367,11 +443,14 @@ const NO_PERSIST = new Set<string>([
   'students.deletionInfo',
   'exams.get',
   'exams.all',
+  'trash.list',
   'tasks.snapshot',
   'output.print',
   'output.pdf',
   'output.csv',
+  'output.xlsx',
   'output.overviewCsv',
+  'output.overviewXlsx',
   'print.ready',
   'backup.export',
   'backup.pick',

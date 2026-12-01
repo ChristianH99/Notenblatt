@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildExamModel, errorsText, hasErrorGrading, partText, resultText, sumText } from '@shared/examModel';
+import { RESIT_LABEL } from '@shared/labels';
 import { formatHundredths, formatQp, formatTenths, parsePoints } from '@shared/parse/number';
 import { formatErrors, parseErrors } from '@shared/grading/errors';
 import { linIsLow, VERBAL } from '@shared/grading/lin6';
 import { formatWeight } from '@shared/overview';
-import type { ErrorChange, ExamData, ScoreChange, TotalChange } from '@shared/types';
+import type { ErrorChange, ExamData, ExamStudent, ScoreChange, TotalChange } from '@shared/types';
 import { call } from '../api';
 import { Icon } from '../components/Icon';
 import { Button, Dialog, Menu, type MenuItem } from '../components/ui';
 import { useTouchMode } from '../hooks';
-import { applyLocalErrors, applyLocalScores, applyLocalTotals, examWrite, flash, pushUndo, useStore } from '../store';
+import { fitWidth } from '../textWidth';
+import { applyLocalErrors, applyLocalScores, applyLocalTotals, examWrite, flash, pushUndo, setActiveSheet, useStore } from '../store';
+import { blockedText, idPrefix, resitMenuItems, rowHasResults } from './resitRows';
 import s from './grid.module.css';
 
 const LABEL_ROW = -2;
@@ -27,9 +30,9 @@ interface EditState extends Pos {
 
 const cx = (...c: (string | false | null | undefined)[]): string => c.filter(Boolean).join(' ');
 const cellId = (r: number, c: number): string => `cell-${r}-${c}`;
-/** DOM id of a cell; sum and error count of student rows have their own ids. */
-const domId = (r: number, c: number, sumCol: number, errCol: number): string =>
-  r >= 0 && c === sumCol ? `sum-${r}` : r >= 0 && c === errCol ? `err-${r}` : cellId(r, c);
+/** DOM id of a cell; sum and error count of student rows have their own ids. P: prefix of a resit's grid. */
+const domId = (P: string, r: number, c: number, sumCol: number, errCol: number): string =>
+  r >= 0 && c === sumCol ? `${P}sum-${r}` : r >= 0 && c === errCol ? `${P}err-${r}` : `${P}${cellId(r, c)}`;
 
 function rectOf(a: Pos | null, f: Pos): { r0: number; r1: number; c0: number; c1: number } {
   const b = a && a.r >= 0 && f.r >= 0 ? a : f;
@@ -43,6 +46,8 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
   const model = useMemo(() => buildExamModel(exam), [exam]);
   const { tasks, students } = exam;
   const examId = exam.exam.id;
+  /** DOM ids of a resit's grid get a prefix (the main grid keeps the plain ids). */
+  const P = idPrefix(exam);
   const step = exam.exam.stepQp;
   const np = exam.exam.scheme === 'NP15';
   const errorGrading = hasErrorGrading(exam);
@@ -84,14 +89,19 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       return;
     }
     if (!active.current) return;
-    const el = document.getElementById(domId(focus.r, focus.c, SUM, ERR));
+    const el = document.getElementById(domId(P, focus.r, focus.c, SUM, ERR));
     if (el && document.activeElement !== el) el.focus({ preventScroll: false });
-  }, [focus, edit, SUM, ERR]);
+  }, [focus, edit, SUM, ERR, P]);
 
   // ───── geometry ─────
+  // The number column is wider while a row carries a "fehlt" or "NT" tag, so tag and number stay readable.
+  const tagged = students.some((st) => st.status === 'absent' || model.moved.has(st.id));
+  // Name columns as wide as the longest name (never cut off), at least the usual width.
+  const nameW = useMemo(() => fitWidth(students.map((x) => x.lastName), 13, touch ? 140 : 130, 13), [students, touch]);
+  const firstW = useMemo(() => fitWidth(students.map((x) => x.firstName), 13, touch ? 120 : 110, 13), [students, touch]);
   const W = useMemo(
-    () => ({ nr: 44, name: touch ? 140 : 130, first: touch ? 120 : 110, task: touch ? 64 : 58, add: 36, sum: 66, res: np ? 52 : 52, verbal: 104, eq: 52, err: 58, part: 62 }),
-    [touch, np],
+    () => ({ nr: tagged ? 76 : 44, name: nameW, first: firstW, task: touch ? 64 : 58, add: 36, sum: 66, res: np ? 52 : 52, verbal: 104, eq: 52, err: 58, part: 62 }),
+    [touch, np, tagged, nameW, firstW],
   );
   const rightCols = useMemo(() => {
     // Error grading: points grade (pres), error count (err) and error grade (eres) before the exam grade.
@@ -109,7 +119,10 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     }
     return { cols, off, total: right };
   }, [W, np, showEq, errorGrading, totalOnly]);
-  const taskW = totalOnly ? W.sum : W.task;
+  // Each task column fits its label (semibold) next to the "⋯" button.
+  // (touch: the 32-px button stands beside the label instead of over its padding)
+  const taskWs = useMemo(() => tasks.map((t) => (totalOnly ? W.sum : fitWidth([t.label], 13, W.task, touch ? 46 : 30, true))), [tasks, totalOnly, W, touch]);
+  const tasksW = taskWs.reduce((a, b) => a + b, 0);
   const addW = totalOnly ? 0 : W.add;
   const leftW = W.nr + W.name + W.first;
   const stL = (left: number): React.CSSProperties => ({ left });
@@ -117,7 +130,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
 
   // ───── value helpers ─────
   const valueAt = useCallback((r: number, c: number): number | null => model.values[r]?.[c] ?? null, [model]);
-  const idOf = (r: number, c: number): string => domId(r, c, SUM, ERR);
+  const idOf = (r: number, c: number): string => domId(P, r, c, SUM, ERR);
   const totalAt = (r: number): number | null => model.totals[r] ?? null;
   const errorsAt = (r: number): number | null => model.errors[r] ?? null;
   const isOverride = (r: number): boolean => r >= 0 && totalAt(r) !== null;
@@ -142,7 +155,8 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     return v === null ? '' : formatQp(v);
   };
 
-  const isAbsent = (r: number): boolean => r >= 0 && students[r]?.status === 'absent';
+  /** Why no entry is possible in this row (absent, or moved to a resit), or null. */
+  const blocked = (st: ExamStudent): string | null => blockedText(model, st);
 
   // ───── writes ─────
   const writeScores = (changes: ScoreChange[]): void => {
@@ -153,7 +167,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     });
     const real = withBefore.filter((x) => x.before !== x.after);
     if (real.length === 0) return;
-    applyLocalScores(real);
+    applyLocalScores(real, examId);
     pushUndo(examId, { kind: 'cells', changes: real.map((x) => ({ taskId: x.taskId, studentId: x.studentId, before: x.before, after: x.after })) });
     void examWrite(call('scores.set', { examId, changes: real.map((x) => ({ taskId: x.taskId, studentId: x.studentId, qp: x.qp })) }));
   };
@@ -163,7 +177,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       .map((ch) => ({ ...ch, before: totalAt(students.findIndex((x) => x.id === ch.studentId)) }))
       .filter((x) => x.before !== x.qp);
     if (real.length === 0) return;
-    applyLocalTotals(real);
+    applyLocalTotals(real, examId);
     pushUndo(examId, { kind: 'totals', changes: real.map((x) => ({ studentId: x.studentId, before: x.before, after: x.qp })) });
     void examWrite(call('totals.set', { examId, changes: real.map((x) => ({ studentId: x.studentId, qp: x.qp })) }));
   };
@@ -173,7 +187,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       .map((ch) => ({ ...ch, before: errorsAt(students.findIndex((x) => x.id === ch.studentId)) }))
       .filter((x) => x.before !== x.halfErrors);
     if (real.length === 0) return;
-    applyLocalErrors(real);
+    applyLocalErrors(real, examId);
     pushUndo(examId, { kind: 'errors', changes: real.map((x) => ({ studentId: x.studentId, before: x.before, after: x.halfErrors })) });
     void examWrite(call('errors.set', { examId, changes: real.map((x) => ({ studentId: x.studentId, halfErrors: x.halfErrors })) }));
   };
@@ -188,8 +202,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     if (pos.c === SUM && pos.r >= 0) {
       const st = students[pos.r];
       if (!st) return true;
-      if (st.status === 'absent') {
-        flash(`${st.lastName}, ${st.firstName} fehlt – keine Eingabe möglich.`);
+      const why = blocked(st);
+      if (why) {
+        flash(why);
         return false;
       }
       const p = parseTotal(raw);
@@ -203,8 +218,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     if (errorGrading && pos.c === ERR && pos.r >= 0) {
       const st = students[pos.r];
       if (!st) return true;
-      if (st.status === 'absent') {
-        flash(`${st.lastName}, ${st.firstName} fehlt – keine Eingabe möglich.`);
+      const why = blocked(st);
+      if (why) {
+        flash(why);
         return false;
       }
       const p = parseErrors(raw);
@@ -255,8 +271,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     }
     const st = students[pos.r];
     if (!st) return true;
-    if (st.status === 'absent') {
-      flash(`${st.lastName}, ${st.firstName} fehlt – keine Eingabe möglich.`);
+    const why = blocked(st);
+    if (why) {
+      flash(why);
       return false;
     }
     if (isOverride(pos.r)) {
@@ -297,9 +314,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       setFocus(pos);
       return;
     }
-    if (isAbsent(pos.r)) {
-      const st = students[pos.r];
-      flash(`${st?.lastName}, ${st?.firstName} fehlt – keine Eingabe möglich.`);
+    const why = pos.r >= 0 && students[pos.r] ? blocked(students[pos.r] as ExamStudent) : null;
+    if (why) {
+      flash(why);
       return;
     }
     if (pos.c < SUM && isOverride(pos.r)) {
@@ -354,8 +371,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
           flash('Der eingefügte Bereich ist größer als die Tabelle. Nichts wurde übernommen.');
           return;
         }
-        if (st.status === 'absent') {
-          flash(`${st.lastName}, ${st.firstName} fehlt – nichts wurde übernommen.`);
+        const why = blocked(st);
+        if (why) {
+          flash(`${why} Nichts wurde übernommen.`);
           return;
         }
         const p = parseErrors((lines[i] as string).split('\t')[0] as string);
@@ -377,8 +395,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
           flash('Der eingefügte Bereich ist größer als die Tabelle. Nichts wurde übernommen.');
           return;
         }
-        if (st.status === 'absent') {
-          flash(`${st.lastName}, ${st.firstName} fehlt – nichts wurde übernommen.`);
+        const why = blocked(st);
+        if (why) {
+          flash(`${why} Nichts wurde übernommen.`);
           return;
         }
         const p = parseTotal((lines[i] as string).split('\t')[0] as string);
@@ -403,8 +422,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
           flash('Der eingefügte Bereich ist größer als die Tabelle. Nichts wurde übernommen.');
           return;
         }
-        if (st.status === 'absent') {
-          flash(`${st.lastName}, ${st.firstName} fehlt – nichts wurde übernommen.`);
+        const why = blocked(st);
+        if (why) {
+          flash(`${why} Nichts wurde übernommen.`);
           return;
         }
         if (isOverride(r)) {
@@ -433,7 +453,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     const spans = (c: number): boolean => selection.c0 <= c && selection.c1 >= c;
     for (let r = selection.r0; r <= selection.r1; r++) {
       const st = students[r];
-      if (!st || st.status === 'absent') continue;
+      if (!st || blocked(st)) continue;
       if (errorGrading && spans(ERR) && errorsAt(r) !== null) errs.push({ studentId: st.id, halfErrors: null });
       if (spans(SUM) && totalAt(r) !== null) totals.push({ studentId: st.id, qp: null });
       if (isOverride(r)) continue; // task cells are locked while a sum is entered
@@ -498,9 +518,11 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     const setStatus = (status: 'present' | 'absent'): void => {
       void examWrite(call('participation.set', { examId, studentId: st.id, status }));
     };
+    const moved = model.moved.has(st.id);
     return [
-      { label: 'Teilgenommen', disabled: st.status === 'present', onSelect: () => setStatus('present') },
-      { label: 'Fehlt', disabled: st.status === 'absent', onSelect: () => setStatus('absent') },
+      { label: 'Teilgenommen', disabled: moved || st.status === 'present', onSelect: () => setStatus('present') },
+      { label: 'Fehlt', disabled: moved || st.status === 'absent', onSelect: () => setStatus('absent') },
+      ...resitMenuItems(exam, model, st, rowHasResults(model, r)),
     ];
   };
 
@@ -580,11 +602,11 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
         if (k === 'F10' && !e.shiftKey) return;
         if (focus.r >= 0) {
           e.preventDefault();
-          const el = document.getElementById(`nr-${focus.r}`);
+          const el = document.getElementById(`${P}nr-${focus.r}`);
           if (el) setRowMenu({ r: focus.r, el });
         } else if (!totalOnly) {
           e.preventDefault();
-          const el = document.getElementById(`more-${focus.c}`);
+          const el = document.getElementById(`${P}more-${focus.c}`);
           if (el) setTaskMenu({ c: focus.c, el });
         }
         return;
@@ -695,13 +717,13 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
           role="columnheader"
           aria-label={r === LABEL_ROW ? `Aufgabe ${t.label}` : `Höchstpunkte ${textAt(r, c)}`}
           className={cx(s.headCell, focused && !editing && s.cell, focused && !editing && s.focused, colActive && (r === LABEL_ROW ? s.headActive : s.thead2Active), extraClass)}
-          style={{ width: taskW }}
+          style={{ width: taskWs[c] }}
           {...common}
         >
           {r === LABEL_ROW && !totalOnly && (
             <button
               type="button"
-              id={`more-${c}`}
+              id={`${P}more-${c}`}
               className={s.moreBtn}
               tabIndex={-1}
               title={`Aufgabe ${t.label}: Aktionen`}
@@ -772,7 +794,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
           scope="col"
           className={cx(cls, s.rowLabel)}
           style={style}
-          id={col.key === 'sum' ? 'total-max' : undefined}
+          id={col.key === 'sum' ? `${P}total-max` : undefined}
           title={col.key === 'res' && errorGrading ? 'Gewichtung Punkte : Fehler (im Fach unter „Gewichtung“)' : undefined}
         >
           {col.key === 'sum' ? formatQp(model.maxQp) : ''}
@@ -782,6 +804,10 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     });
 
   const st = model.stats;
+  /** Grade averages of the exam including its resits (points and task averages are per sheet). */
+  const grades = model.combined;
+  /** A resit has no statistics of its own: they are part of the exam's. */
+  const isResit = exam.exam.parentExamId !== null;
 
   return (
     <div
@@ -789,6 +815,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
       className={s.scroller}
       onKeyDown={onGridKey}
       onBlur={onScrollerBlur}
+      onFocus={() => setActiveSheet(examId)}
       style={{ scrollPaddingLeft: leftW, scrollPaddingRight: rightCols.total, scrollPaddingTop: 0, scrollPaddingBottom: 0 }}
       data-testid="grid-scroller"
     >
@@ -798,14 +825,14 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
         aria-label="Punktetabelle"
         aria-rowcount={nR + 4}
         aria-colcount={3 + nT + rightCols.cols.length}
-        style={{ width: leftW + nT * taskW + addW + rightCols.total }}
+        style={{ width: leftW + tasksW + addW + rightCols.total }}
       >
         <colgroup>
           <col style={{ width: W.nr }} />
           <col style={{ width: W.name }} />
           <col style={{ width: W.first }} />
-          {tasks.map((t) => (
-            <col key={t.id} style={{ width: taskW }} />
+          {tasks.map((t, i) => (
+            <col key={t.id} style={{ width: taskWs[i] }} />
           ))}
           {!totalOnly && <col style={{ width: W.add }} />}
           {rightCols.cols.map((c) => (
@@ -844,25 +871,40 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
         <tbody>
           {students.map((stu, r) => {
             const rr = st.rows[r];
-            const absent = stu.status === 'absent';
+            const moved = model.moved.has(stu.id);
+            const absent = !moved && stu.status === 'absent';
             const rowActive = focus.r === r;
             // With error grading the points can be complete before the errors are entered.
             const partial = rr && rr.sumQp !== null && rr.missingCount > 0;
             const low = rr?.low;
             return (
-              <tr key={stu.id} role="row" className={cx(absent && s.absent, rowActive && s.rowActive)} data-student={stu.id}>
+              <tr
+                key={stu.id}
+                role="row"
+                className={cx((absent || moved) && s.absent, moved && s.moved, rowActive && s.rowActive)}
+                data-student={stu.id}
+                data-moved={moved || undefined}
+                onContextMenu={(e) => {
+                  // Right click anywhere on the row: the same menu as the number (status, resit).
+                  e.preventDefault();
+                  if (edit) return;
+                  const el = document.getElementById(`${P}nr-${r}`);
+                  if (el) setRowMenu({ r, el });
+                }}
+              >
                 <td className={cx(s.stickyL, s.nr)} style={stL(0)} role="rowheader">
                   <button
                     type="button"
-                    id={`nr-${r}`}
+                    id={`${P}nr-${r}`}
                     className={s.nrBtn}
                     tabIndex={-1}
-                    title={absent ? 'Fehlt – Status ändern' : 'Status ändern (Teilgenommen / Fehlt)'}
-                    aria-label={`Nr. ${stu.nr}, Status: ${absent ? 'fehlt' : 'teilgenommen'}`}
+                    title={moved ? `Schreibt den ${RESIT_LABEL} – zurückschieben` : absent ? 'Fehlt – Status ändern' : 'Status ändern (Teilgenommen / Fehlt / Nachschreibtermin)'}
+                    aria-label={`Nr. ${stu.nr}, Status: ${moved ? 'Nachschreibtermin' : absent ? 'fehlt' : 'teilgenommen'}`}
                     aria-haspopup="menu"
                     onClick={(e) => setRowMenu(rowMenu?.r === r ? null : { r, el: e.currentTarget })}
                   >
                     {absent && <span className={s.absentTag}>fehlt</span>}
+                    {moved && <span className={s.absentTag}>NT</span>}
                     {stu.nr}
                   </button>
                 </td>
@@ -884,7 +926,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
                     return (
                       <td
                         key="sum"
-                        id={`sum-${r}`}
+                        id={`${P}sum-${r}`}
                         role="gridcell"
                         tabIndex={focused ? 0 : -1}
                         aria-selected={inSel(r, SUM) || focused}
@@ -934,7 +976,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
                     return (
                       <td
                         key="err"
-                        id={`err-${r}`}
+                        id={`${P}err-${r}`}
                         role="gridcell"
                         tabIndex={focused ? 0 : -1}
                         aria-selected={inSel(r, ERR) || focused}
@@ -965,27 +1007,27 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
                   if (col.key === 'pres' || col.key === 'eres') {
                     const g = col.key === 'pres' ? rr?.pointsGrade10 : rr?.errorsGrade10;
                     return (
-                      <td key={col.key} id={`${col.key}-${r}`} className={cx(cls, s.result, s.computed, g != null && linIsLow(g) && s.low)} style={style}>
+                      <td key={col.key} id={`${P}${col.key}-${r}`} className={cx(cls, s.result, s.computed, g != null && linIsLow(g) && s.low)} style={style}>
                         {partText(model, r, col.key === 'pres' ? 'points' : 'errors')}
                       </td>
                     );
                   }
                   if (col.key === 'res') {
                     return (
-                      <td key="res" id={`res-${r}`} className={cx(cls, s.result, s.computed, low && s.low)} style={style}>
-                        {resultText(model, r)}
+                      <td key="res" id={`${P}res-${r}`} className={cx(cls, s.result, s.computed, low && s.low, moved && s.movedResult)} style={style} title={moved ? `Note im ${RESIT_LABEL}` : undefined}>
+                        {moved ? '→ NT' : resultText(model, r)}
                       </td>
                     );
                   }
                   if (col.key === 'verbal') {
                     return (
-                      <td key="verbal" id={`verbal-${r}`} className={cx(cls, s.verbal, s.computed, low && s.low)} style={style}>
+                      <td key="verbal" id={`${P}verbal-${r}`} className={cx(cls, s.verbal, s.computed, low && s.low)} style={style}>
                         {rr?.participant && rr.group ? VERBAL[rr.group - 1] : absent ? '–' : ''}
                       </td>
                     );
                   }
                   return (
-                    <td key="eq" id={`eq-${r}`} className={cx(cls, s.result, s.computed, low && s.low)} style={style}>
+                    <td key="eq" id={`${P}eq-${r}`} className={cx(cls, s.result, s.computed, low && s.low)} style={style}>
                       {rr?.participant ? rr.group : absent ? '–' : ''}
                     </td>
                   );
@@ -994,13 +1036,14 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             );
           })}
         </tbody>
+        {!isResit && (
         <tfoot>
           <tr role="row">
             <th colSpan={3} scope="row" className={cx(s.stickyL, s.lastLeft)} style={stL(0)}>
               Durchschnitt
             </th>
             {tasks.map((t, c) => (
-              <td key={t.id} id={`avg-${c}`} className="num">
+              <td key={t.id} id={`${P}avg-${c}`} className="num">
                 {st.taskAvgTenths[c] === null || st.taskAvgTenths[c] === undefined ? '' : formatTenths(st.taskAvgTenths[c] as number)}
               </td>
             ))}
@@ -1008,14 +1051,14 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             {rightCols.cols.map((col, i) => (
               <td
                 key={col.key}
-                id={col.key === 'sum' ? 'avg-sum' : col.key === 'res' ? 'avg-grade' : col.key === 'pres' || col.key === 'eres' ? `avg-${col.key}` : undefined}
+                id={col.key === 'sum' ? `${P}avg-sum` : col.key === 'res' ? `${P}avg-grade` : col.key === 'pres' || col.key === 'eres' ? `${P}avg-${col.key}` : undefined}
                 className={cx(s.stickyR, i === 0 && s.firstRight, groupCls(col.key), 'num', s.result)}
                 style={stR(col.key)}
               >
                 {col.key === 'sum' && st.sumAvgTenths !== null ? formatTenths(st.sumAvgTenths) : ''}
-                {col.key === 'pres' && st.pointsGradeAvgHundredths !== null ? formatHundredths(st.pointsGradeAvgHundredths) : ''}
-                {col.key === 'eres' && st.errorsGradeAvgHundredths !== null ? formatHundredths(st.errorsGradeAvgHundredths) : ''}
-                {col.key === 'res' && st.gradeAvgHundredths !== null ? formatHundredths(st.gradeAvgHundredths) : ''}
+                {col.key === 'pres' && grades.pointsGradeAvgHundredths !== null ? formatHundredths(grades.pointsGradeAvgHundredths) : ''}
+                {col.key === 'eres' && grades.errorsGradeAvgHundredths !== null ? formatHundredths(grades.errorsGradeAvgHundredths) : ''}
+                {col.key === 'res' && grades.gradeAvgHundredths !== null ? formatHundredths(grades.gradeAvgHundredths) : ''}
               </td>
             ))}
           </tr>
@@ -1024,7 +1067,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
               Anteil in %
             </th>
             {tasks.map((t, c) => (
-              <td key={t.id} id={`share-${c}`} className="num">
+              <td key={t.id} id={`${P}share-${c}`} className="num">
                 {st.taskSharePct[c] === null || st.taskSharePct[c] === undefined ? '' : String(st.taskSharePct[c])}
               </td>
             ))}
@@ -1034,6 +1077,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             ))}
           </tr>
         </tfoot>
+        )}
       </table>
 
       {taskMenu && (

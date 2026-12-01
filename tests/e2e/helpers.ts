@@ -96,6 +96,88 @@ export async function invoke<T>(page: Page, method: string, arg?: unknown): Prom
 /** Clicks an entry in the class/exam navigation, opening it first if collapsed (narrow window). */
 export async function navClick(page: Page, name: string | RegExp, nth = 0): Promise<void> {
   const nav = page.getByRole('navigation', { name: 'Klassen und Prüfungen' });
-  if (!(await nav.isVisible())) await page.keyboard.press('Control+b');
+  if (!(await nav.isVisible())) {
+    await page.keyboard.press('Control+b');
+    await expect(nav.getByRole('button', { name }).nth(nth)).toBeVisible();
+  }
   await nav.getByRole('button', { name }).nth(nth).click();
+}
+
+/**
+ * Texts on screen that are not fully visible: cut off by their own box (overflow, ellipsis) or
+ * covered by another element (e.g. a sticky column). Text scrolled out of a scroll area is not
+ * counted. Returns "text (reason)" for each problem.
+ */
+export async function clippedTexts(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const isScroller = (el: Element): boolean => {
+      const st = getComputedStyle(el);
+      return /(auto|scroll)/.test(st.overflowX + st.overflowY);
+    };
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = (n.textContent ?? '').trim();
+      const el = n.parentElement;
+      // (screen-reader-only labels are invisible on purpose)
+      if (!text || !el || el.closest('option, select, script, style, svg, [aria-hidden="true"], .sr-only')) continue;
+      const st = getComputedStyle(el);
+      if (st.visibility === 'hidden' || st.opacity === '0') continue;
+      // Nearest box (not an inline element) that holds the text.
+      let box: HTMLElement = el;
+      while (getComputedStyle(box).display === 'inline' && box.parentElement) box = box.parentElement;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+      if (rects.length === 0) continue;
+      // Visible area: the viewport intersected with every scrolling ancestor.
+      let vis = { l: 0, t: 0, r: innerWidth, b: innerHeight };
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        if (!isScroller(a)) continue;
+        const c = a.getBoundingClientRect();
+        vis = { l: Math.max(vis.l, c.left), t: Math.max(vis.t, c.top), r: Math.min(vis.r, c.left + a.clientWidth), b: Math.min(vis.b, c.top + a.clientHeight) };
+      }
+      const b = box.getBoundingClientRect();
+      for (const r of rects) {
+        const cy = (r.top + r.bottom) / 2;
+        if (cy < vis.t || cy > vis.b || r.right < vis.l || r.left > vis.r) continue; // scrolled out
+        if (r.left < b.left - 1 || r.right > b.right + 1) {
+          out.push(`${text} (overflows its box)`);
+          break;
+        }
+        let covered: Element | null = null;
+        for (const x of [r.left + 2, (r.left + r.right) / 2, r.right - 2]) {
+          if (x < vis.l || x > vis.r) continue;
+          const hit = document.elementFromPoint(x, cy);
+          if (!hit || hit === el || el.contains(hit) || hit.contains(el)) continue;
+          // Not a problem: an open dialog or menu in front of the page, or content scrolled under
+          // a sticky header/column of its own scroll area (scrolling shows it).
+          const overlay: Element | null = hit.closest('dialog[open], [role="menu"]');
+          if (overlay && !overlay.contains(el)) continue;
+          const sticky = (x0: Element | null): Element | null => {
+            for (let q = x0; q; q = q.parentElement) if (getComputedStyle(q).position === 'sticky') return q;
+            return null;
+          };
+          const scroller = (x0: Element | null): Element | null => {
+            for (let q = x0?.parentElement ?? null; q; q = q.parentElement) if (isScroller(q)) return q;
+            return null;
+          };
+          if (sticky(hit) && scroller(hit) === scroller(el) && sticky(hit) !== sticky(el)) continue;
+          covered = hit;
+        }
+        if (covered) {
+          out.push(`${text} (covered by ${covered.tagName.toLowerCase()}.${String(covered.className).split(' ')[0] ?? ''})`);
+          break;
+        }
+      }
+    }
+    // Text fields whose value does not fit (the text inside an <input> is not a text node).
+    for (const inp of document.querySelectorAll<HTMLInputElement>('input:not([type]), input[type="text"], input[type="search"]')) {
+      const r = inp.getBoundingClientRect();
+      if (!inp.value || r.width === 0 || r.bottom < 0 || r.top > innerHeight || getComputedStyle(inp).visibility === 'hidden') continue;
+      if (inp.closest('[aria-hidden="true"]')) continue;
+      if (inp.scrollWidth > inp.clientWidth + 1) out.push(`${inp.value} (field too narrow)`);
+    }
+    return [...new Set(out)];
+  });
 }

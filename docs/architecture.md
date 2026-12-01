@@ -11,6 +11,7 @@ src/main/        Electron main process
   db/schema.ts     migrations via PRAGMA user_version
   db/files.ts      open + configure (WAL, foreign_keys, secure_delete), corrupt-file recovery, shredding
   db/repo.ts       all SQL; every write is one transaction; UserError = German message for the user
+  db/trash.ts      recycle bin: capture the rows a delete removes as JSON, restore them (ids remapped)
   db/manager.ts    owns the connection and the storage mode (see below): start/unlock, persist,
                    relocate, enable/disable encryption, wipe, backup export/import
   storage/lock.ts  lock file with heartbeat (one device at a time on a shared folder)
@@ -21,11 +22,14 @@ src/main/        Electron main process
   ipc/schemas.ts   zod schema for every IPC payload
   ipc/handlers.ts  one "api" channel → typed method table; secure cleanup after deletes
   print/print.ts   hidden window renders #print/<mode>/<examId>, then printToPDF / print
+  export/          xlsx.ts + zip.ts (Excel files), pdfEncrypt.ts (PDF password, AES-256 R6),
+                   officeCrypto.ts (Excel password: Agile Encryption in a compound file)
 src/preload/     contextBridge: window.notenblatt.invoke(method, arg)
 src/shared/      pure TypeScript, no I/O, no DOM — used by main, renderer, print and tests
   grading/         units (quarter points), np15, lin6, stats, keys, marks (mark-only exams),
                    overall (weighted average per student, BigInt rationals)
   overview.ts      course overview model (members × exams, Ø per category, Ø gesamt) + CSV
+  exportTables.ts  typed tables (real numbers) for the Excel export of exams and overviews
   parse/           number parsing/formatting (German), name-list parsing, collation
   examModel.ts     aligns ExamData into a grid model + statistics
   csv.ts, labels.ts, schoolYear.ts, api.ts (IPC contract), types.ts
@@ -75,15 +79,23 @@ All points are integers in quarter points (`qp`, 1 point = 4 qp). Grade decision
 - Renderer storage is never used (ESLint forbids `localStorage`/`sessionStorage`/`indexedDB` in `src/renderer`). The window session is an in-memory partition.
 - Logs (`src/main/log.ts`) accept only numbers and identifier-like strings, go to stderr only, never to a file.
 - Packaged builds burn Electron fuses (no run-as-Node, no `NODE_OPTIONS`/`--inspect`, app only from an integrity-checked `app.asar`) and ignore the `NOTENBLATT_*` development variables (`devEnv()` in `src/main/index.ts`).
-- After deleting a student, class, course or exam: transaction → `wal_checkpoint(TRUNCATE)` → `VACUUM` → `wal_checkpoint(TRUNCATE)`. `secure_delete = ON`. The integration test checks the raw bytes of `.db`, `-wal`, `-shm`.
+- Deleting a student, class, course or exam moves its rows into the recycle bin (`trash`, see below). Erasing from the bin (one entry, "Papierkorb leeren", or expiry of the retention period): transaction → `wal_checkpoint(TRUNCATE)` → `VACUUM` → `wal_checkpoint(TRUNCATE)`. `secure_delete = ON`. The integration test checks the raw bytes of `.db`, `-wal`, `-shm` before and after erasing.
 
 ## Overall average
 
-`studentAverage()` in `grading/overall.ts` takes the course's grading system, the category weights (hundredths) and the student's grades (NP or grade × 10) and returns per-category means, the weighted overall average Σ w·g / Σ w in hundredths, and the exact fraction. All grade averages (also per exam, `stats.ts`) are rounded from exact integers by the course's rule (`half_up` | `half_favor` | `truncate`, via `idivRule` / `divRule`). `finalMark()` rounds the exact fraction by the same rule and the precision (whole / one decimal for grades 1–6); `course.showFinal` decides whether it is shown. `buildOverview()` collects the grades from `ExamData` via `buildExamModel()` (point exams → NP/grade from the score sum or the directly entered sum in `score_total`; mark-only exams → the entered mark) and excludes exams without category or in another grading system. A fast-check property compares it with an independent fraction computation.
+`studentAverage()` in `grading/overall.ts` takes the course's grading system, the category weights (hundredths) and the student's grades (NP or grade × 10) and returns per-category means, the weighted overall average Σ w·g / Σ w in hundredths, and the exact fraction. All grade averages are rounded from exact integers by a rule (`half_up` | `half_favor` | `truncate`, via `idivRule` / `divRule`): per exam (`stats.ts`) by the exam's own rule (`exam.rounding`), per category and overall by the course's final rule (`course.rounding`). `finalMark()` rounds the exact fraction by the course's rule and the precision (whole / one decimal for grades 1–6); `course.showFinal` decides whether it is shown. `buildOverview()` collects the grades from `ExamData` via `buildExamModel()` (point exams → NP/grade from the score sum or the directly entered sum in `score_total`; mark-only exams → the entered mark) and excludes exams without category or in another grading system. A fast-check property compares it with an independent fraction computation.
+
+## Resits
+
+A resit is an `exam` row with `parent_exam_id` = its main exam (same course; kind, number and category copied from the main exam). Its `participation` rows are the students moved into it; the main exam keeps theirs. `Repo.getExamData()` of a main exam includes `resits: ExamData[]`; every exam mutation returns this page data (`examData()` in `ipc/handlers.ts`), while `exams.get` returns a single sheet (used by the print route). `buildExamModel()` marks the moved students (`moved`) and computes `combined` statistics from the main rows without the moved students plus all resit rows; `studentResult()` gives the overview the resit's result for a moved student. Writes for a moved student in the main exam are refused (`assertNotMoved`). The renderer shows the resits below the main exam; DOM ids of a resit's grid carry the prefix `nt<id>-`, and undo/redo use the sheet that last had the focus (`activeSheet`).
+
+## Recycle bin
+
+`trash.ts` captures, for a class, course, student or exam (with its resits), every row of the tables the delete cascades into (`captureRows`) and stores them as JSON in `trash.payload`; then the rows are deleted as before. `restoreRows` inserts them table by table, parents first, keeping old ids where free and remapping every reference otherwise; rows whose parent is missing are skipped, or handed over to the bin entry holding that parent (`Repo.handOver`). The retention period (`trashRetention`) is applied by `trash.purge`, which the renderer calls on start and hourly, and by changing the setting.
 
 ## Error grading
 
-A points exam of a course graded 1–6 can have `error_grading = 1`: each student also gets an error count (`error_count.half_errors`, errors × 2). `grading/errors.ts` holds the fixed table (grade × 10 per half error, 6,0 from 14 errors) and `combinedGrade10()` = (w_P · g_P + w_F · g_F) / (w_P + w_F), rounded to tenths by the course's rule; the weights are `course.points_weight_c` / `errors_weight_c`. `withErrors()` in `stats.ts` adds the parts to a row: it has a result (and `grade10` = the combined grade) only when both points and errors are entered. Everything downstream (overview, statistics, chart) uses `grade10`, so only the combined grade leaves the exam. A course with such an exam cannot switch to Notenpunkte.
+A points exam of a course graded 1–6 can have `error_grading = 1`: each student also gets an error count (`error_count.half_errors`, errors × 2). `grading/errors.ts` holds the fixed table (grade × 10 per half error, 6,0 from 14 errors) and `combinedGrade10()` = (w_P · g_P + w_F · g_F) / (w_P + w_F), rounded to tenths by the exam's rule (`exam.rounding`); the weights are `course.points_weight_c` / `errors_weight_c`. `withErrors()` in `stats.ts` adds the parts to a row: it has a result (and `grade10` = the combined grade) only when both points and errors are entered. Everything downstream (overview, statistics, chart) uses `grade10`, so only the combined grade leaves the exam. A course with such an exam cannot switch to Notenpunkte.
 
 ## Adding a grading key
 

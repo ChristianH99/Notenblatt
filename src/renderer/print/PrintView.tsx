@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { buildExamModel, errorsText, hasErrorGrading, partText, resultText, sumText } from '@shared/examModel';
 import { fullKey, VERBAL } from '@shared/grading';
-import { examHeading } from '@shared/labels';
+import { examHeading, RESIT_LABEL } from '@shared/labels';
 import { formatWeight } from '@shared/overview';
 import { formatDateDe, formatGrade10, formatHundredths, formatPctTenths, formatQp, formatTenths, todayIso } from '@shared/parse/number';
 import type { ExamData, PrintMode, Settings } from '@shared/types';
 import { call } from '../api';
-import { Chart, ErrorKeyTable, KeyFigures, KeyTable } from '../views/keyTables';
+import { Chart, ErrorKeyTable, KeyFigures, KeyTable, withResits } from '../views/keyTables';
 import p from './print.module.css';
 
 const ROWS_PER_PAGE = 32;
@@ -28,12 +28,13 @@ const cls = (...c: (string | false | null | undefined)[]): string => c.filter(Bo
 
 function Header({ exam, info, suffix }: { exam: ExamData; info: PrintInfo; suffix?: string }): React.JSX.Element {
   const e = exam.exam;
+  const parts = [e.parentExamId !== null ? RESIT_LABEL : '', suffix ?? ''].filter((x) => x !== '');
   return (
     <div className={p.header}>
       <div className={p.headMain}>
         <span className={p.title}>
           {examHeading(e)}
-          {suffix ? ` – ${suffix}` : ''}
+          {parts.length ? ` – ${parts.join(' – ')}` : ''}
         </span>
         <span>
           im Fach: <b>{e.subject}</b>
@@ -139,9 +140,10 @@ function Grid({ exam, from, to, showFooter }: { exam: ExamData; from: number; to
         {exam.students.slice(from, to).map((s, i) => {
           const r = from + i;
           const rr = st.rows[r];
-          const absent = s.status === 'absent';
+          const moved = model.moved.has(s.id);
+          const absent = !moved && s.status === 'absent';
           return (
-            <tr key={s.id} className={absent ? p.absent : undefined}>
+            <tr key={s.id} className={absent || moved ? p.absent : undefined}>
               <td className={p.right}>{s.nr}</td>
               <td className={p.name}>{s.lastName}</td>
               <td className={cls(p.name, p.lastLeft)}>{s.firstName}</td>
@@ -154,7 +156,7 @@ function Grid({ exam, from, to, showFooter }: { exam: ExamData; from: number; to
                   </td>
                 );
               })}
-              <td className={cls(sumCls, p.bold)}>{absent ? 'fehlt' : sumText(model, r)}</td>
+              <td className={cls(sumCls, p.bold)}>{moved ? RESIT_LABEL : absent ? 'fehlt' : sumText(model, r)}</td>
               {errors && (
                 <>
                   <td className={p.right}>{absent ? '' : partText(model, r, 'points')}</td>
@@ -219,17 +221,26 @@ function Grid({ exam, from, to, showFooter }: { exam: ExamData; from: number; to
 }
 
 function SidePanel({ exam }: { exam: ExamData }): React.JSX.Element {
-  const stats = useMemo(() => buildExamModel(exam).stats, [exam]);
+  const model = useMemo(() => buildExamModel(exam), [exam]);
+  const figures = withResits(model.stats, model.combined);
+  const resit = exam.exam.parentExamId !== null;
   return (
     <div className={p.side}>
       <div className={p.sideTitle}>
         {exam.exam.scheme === 'NP15' ? 'Notenpunkte' : hasErrorGrading(exam) ? 'Notenschlüssel der Punkte' : 'Notenschlüssel'}
       </div>
-      {exam.exam.entryMode === 'points' && <KeyTable exam={exam} stats={stats} />}
-      <KeyFigures exam={exam} stats={stats} />
-      <Chart exam={exam} stats={stats} width={250} mono />
+      {exam.exam.entryMode === 'points' && <KeyTable exam={exam} stats={figures} counts={!resit} />}
+      {/* A resit has no statistics of its own: they are part of its exam's. */}
+      {!resit && <KeyFigures exam={exam} stats={figures} />}
+      {!resit && <Chart exam={exam} stats={figures} width={250} mono />}
+      {model.moved.size > 0 && <div className={p.resitNote}>{resitNote(model.moved.size)}</div>}
     </div>
   );
+}
+
+/** Note under figures that include the resit results. */
+function resitNote(n: number): string {
+  return `Durchschnitt, Verteilung und „mitgeschrieben“ einschließlich ${RESIT_LABEL} (${n === 1 ? '1 Schüler/in' : `${n} Schüler/innen`}).`;
 }
 
 /** List of directly entered marks (mark-only exams). */
@@ -258,12 +269,13 @@ function MarkTable({ exam, from, to, showFooter }: { exam: ExamData; from: numbe
         {exam.students.slice(from, to).map((s, i) => {
           const r = from + i;
           const rr = model.stats.rows[r];
+          const moved = model.moved.has(s.id);
           return (
-            <tr key={s.id} className={s.status === 'absent' ? p.absent : undefined}>
+            <tr key={s.id} className={s.status === 'absent' || moved ? p.absent : undefined}>
               <td className={p.right}>{s.nr}</td>
               <td className={p.name}>{s.lastName}</td>
               <td className={cls(p.name, p.lastLeft)}>{s.firstName}</td>
-              <td className={cls(p.right, p.bold, rr?.low && p.low)}>{s.status === 'absent' ? 'fehlt' : resultText(model, r)}</td>
+              <td className={cls(p.right, p.bold, rr?.low && p.low)}>{moved ? RESIT_LABEL : s.status === 'absent' ? 'fehlt' : resultText(model, r)}</td>
               <td>{rr?.participant && rr.group ? (np ? `${rr.group} (${VERBAL[rr.group - 1]})` : VERBAL[rr.group - 1]) : ''}</td>
             </tr>
           );
@@ -317,7 +329,9 @@ function ExamPages({ exam, info }: { exam: ExamData; info: PrintInfo }): React.J
 }
 
 function SpiegelPage({ exam, info }: { exam: ExamData; info: PrintInfo }): React.JSX.Element {
-  const stats = useMemo(() => buildExamModel(exam).stats, [exam]);
+  // The grade distribution of an exam includes its resits.
+  const model = useMemo(() => buildExamModel(exam), [exam]);
+  const stats = withResits(model.stats, model.combined);
   const np = exam.exam.scheme === 'NP15';
   const errors = hasErrorGrading(exam);
   const cols = np ? Array.from({ length: 16 }, (_, i) => 15 - i) : [1, 2, 3, 4, 5, 6];
@@ -370,6 +384,7 @@ function SpiegelPage({ exam, info }: { exam: ExamData; info: PrintInfo }): React
           <dd>
             {stats.participants} / {stats.listed}
           </dd>
+          {model.moved.size > 0 && <dd className={p.resitNote}>{resitNote(model.moved.size)}</dd>}
           {np &&
             [1, 2, 3, 4, 5, 6].map((g) => (
               <span key={g} className={p.factPair}>

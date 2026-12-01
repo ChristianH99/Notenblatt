@@ -306,6 +306,11 @@ describe('secure erasure', () => {
     expect(rawContains(SECRET).length + rawContains('Zqxwvy').length).toBeGreaterThan(0);
     repo.deleteStudents([students[0] as number]);
     repo.secureCleanup();
+    // In the recycle bin the student can still be restored, so the name is still stored …
+    expect(rawContains(SECRET).length).toBeGreaterThan(0);
+    // … until the entry is erased from the bin.
+    repo.eraseTrash(repo.trashItems()[0]!.id);
+    repo.secureCleanup();
     expect(rawContains(SECRET)).toEqual([]);
   });
 
@@ -315,6 +320,7 @@ describe('secure erasure', () => {
     repo.secureCleanup(false);
     expect(rawContains('Qwyxzv').length).toBeGreaterThan(0);
     repo.deleteCourse(courseId);
+    repo.emptyTrash();
     repo.secureCleanup();
     // (the students stay in the class, so only the exam note must be gone)
     expect(rawContains('Qwyxzv').filter((h) => !h.endsWith(':lastname'))).toEqual([]);
@@ -324,6 +330,9 @@ describe('secure erasure', () => {
   it('a deleted class leaves no trace', () => {
     const { classId } = setup();
     repo.deleteClass(classId);
+    repo.secureCleanup();
+    expect(rawContains(SECRET).length).toBeGreaterThan(0);
+    repo.emptyTrash();
     repo.secureCleanup();
     expect(rawContains(SECRET)).toEqual([]);
   });

@@ -1,5 +1,5 @@
 /** Grade overview of one course: every member × every exam, per-category and weighted overall averages. */
-import { buildExamModel } from './examModel';
+import { buildExamModel, studentResult } from './examModel';
 import { formatMark } from './grading/marks';
 import { finalMark, formatFinalMark, studentAverage, type StudentAverage, type WeightedEntry } from './grading/overall';
 import { csvFile } from './csv';
@@ -16,7 +16,7 @@ export interface OverviewColumn {
   included: boolean;
   /** Why it is not included (German), or null. */
   reason: string | null;
-  /** Class average of this exam in hundredths (rounded by the course's rule), null without results. */
+  /** Class average of this exam incl. its resits in hundredths (rounded by the exam's rule), null without results. */
   avgHundredths: number | null;
 }
 
@@ -82,15 +82,15 @@ export function buildOverview(d: OverviewData): Overview {
     let reason: string | null = null;
     if (!category) reason = 'Keine Kategorie zugeordnet';
     else if (e.scheme !== system) reason = system === 'NP15' ? 'Bewertung in Noten 1–6, Fach rechnet in Notenpunkten' : 'Bewertung in Notenpunkten, Fach rechnet in Noten 1–6';
-    return { exam: e, title: examTitle(e), category, included: reason === null, reason, avgHundredths: m.stats.gradeAvgHundredths };
+    return { exam: e, title: examTitle(e), category, included: reason === null, reason, avgHundredths: m.combined.gradeAvgHundredths };
   });
   const weights = new Map(cats.map((c) => [c.id, c.weightC]));
   const students = [...d.students].sort(compareNames);
   const rows: OverviewRow[] = students.map((st, i) => {
     const entries: WeightedEntry[] = [];
     const cells = models.map((m, ci): OverviewCell => {
-      const idx = m.data.students.findIndex((x) => x.id === st.id);
-      const r = idx >= 0 ? m.stats.rows[idx] : undefined;
+      // Students moved to a resit get the resit's result in the exam's column.
+      const r = studentResult(m, st.id);
       if (!r) return { value: null, text: '', absent: false };
       if (r.status === 'absent') return { value: null, text: '–', absent: true };
       if (!r.participant) return { value: null, text: '', absent: false };

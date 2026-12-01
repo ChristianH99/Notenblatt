@@ -6,7 +6,8 @@ import { CategoryEditor } from '../components/CategoryEditor';
 import { GradingRuleFields } from './CourseGrading';
 import { Button, Checkbox, Select, TextInput } from '../components/ui';
 import { call } from '../api';
-import { errorText, setSetting, setTemplateRules, templateRules, useStore } from '../store';
+import { errorText, refreshTrash, setSetting, setTemplateRules, templateRules, useStore } from '../store';
+import { RETENTION_OPTIONS } from './TrashView';
 import * as about from 'virtual:about';
 import s from './shell.module.css';
 
@@ -210,12 +211,12 @@ export function SettingsView(): React.JSX.Element {
 
         <section className={s.section}>
           <div className={s.sectionHead}>
-            <h2 className={s.sectionTitle}>Vorlage für neue Fächer</h2>
+            <h2 className={s.sectionTitle}>Vorlage für neue Fächer und Prüfungen</h2>
           </div>
           <div className={s.sectionBody} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <p className={s.muted}>
-              Gilt nur für Fächer, die Sie ab jetzt anlegen. Bestehende Fächer behalten ihre Einstellungen; diese ändern Sie im jeweiligen Fach unter
-              „Gewichtung“.
+              Gilt nur für Fächer und Prüfungen, die Sie ab jetzt anlegen. Bestehende Fächer behalten ihre Einstellungen (im jeweiligen Fach unter „Gewichtung“),
+              bestehende Prüfungen ihre Rundung (in der Prüfung oben).
             </p>
             <div className={s.formGrid}>
               <GradingRuleFields idPrefix="set" showErrorWeights value={templateRules(st)} onChange={(p) => void setTemplateRules(p)} />
@@ -247,6 +248,24 @@ export function SettingsView(): React.JSX.Element {
               <option value="24">24 Monaten</option>
               <option value="off">Aus</option>
             </Select>
+            <label htmlFor="set-trash">Papierkorb: Gelöschtes aufbewahren</label>
+            <span>
+              <Select
+                id="set-trash"
+                value={st.trashRetention}
+                onChange={(e) => void setSetting('trashRetention', e.target.value).then(refreshTrash)}
+              >
+                {RETENTION_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </Select>
+              <span className={s.muted} style={{ display: 'block', marginTop: 4 }}>
+                Danach werden gelöschte Klassen, Fächer, Schüler/innen und Prüfungen endgültig gelöscht. Eine kürzere Dauer gilt sofort auch für den Inhalt des
+                Papierkorbs.
+              </span>
+            </span>
             <span>Datensicherung</span>
             <div style={{ display: 'flex', gap: 8 }}>
               <Button icon="arrowDownload" onClick={() => useStore.setState({ dialog: { kind: 'backupExport' } })}>

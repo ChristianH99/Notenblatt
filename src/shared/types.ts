@@ -6,8 +6,9 @@ export type ParticipationStatus = 'present' | 'absent';
 /** points = tasks with points (written); grade = the mark is entered directly (e.g. oral). */
 export type EntryMode = 'points' | 'grade';
 /**
- * Rounding rule of a course for its grade averages (to hundredths), the combined grade of an exam
- * with error grading (to tenths) and the final mark (Endnote).
+ * Rounding rule. Each exam has one for its average (to hundredths) and the combined grade of error
+ * grading (to tenths); each course has one for the averages per category, the overall average
+ * (to hundredths) and the final mark (Endnote).
  * half_up = from x,5 to the higher number ("kaufmännisch"); half_favor = at exactly x,5 to the
  * better mark (for NP identical to half_up); truncate = cut off the further digits.
  */
@@ -52,6 +53,7 @@ export interface Course {
   subject: string;
   /** Grading system of the course; all exams of the course use it. */
   gradingSystem: Scheme;
+  /** Final rounding: averages per category, overall average and final mark (exams have their own). */
   rounding: RoundingRule;
   /** A final mark (Endnote) is shown. */
   showFinal: boolean;
@@ -94,6 +96,10 @@ export interface Exam {
    * exam has exactly one task ("Gesamt") that holds the total and its maximum.
    */
   perTask: boolean;
+  /** Rounding of the exam's results: its average and the combined grade of error grading. */
+  rounding: RoundingRule;
+  /** Set for a resit ("Nachschreibtermin"): the id of its main exam. */
+  parentExamId: number | null;
 }
 
 export interface Task {
@@ -129,6 +135,11 @@ export interface ExamData {
   totals: TotalEntry[];
   /** Error counts (exams with error grading). */
   errors: ErrorEntry[];
+  /**
+   * Main exam: its resits ("Nachschreibtermine"), oldest first; their students are the ones moved
+   * out of this exam. Always empty for a resit.
+   */
+  resits: ExamData[];
 }
 
 export interface ErrorEntry {
@@ -228,12 +239,17 @@ export interface Settings {
   /** Defaults for NEW courses only. */
   defaultGradingSystem: Scheme;
   categoryTemplate: CategoryTemplate[];
+  /** Final rounding of new courses (averages per category, overall average, final mark). */
   defaultRounding: RoundingRule;
+  /** Rounding of new exams (exam average, combined grade of error grading). */
+  defaultExamRounding: RoundingRule;
   defaultShowFinal: boolean;
   defaultRoundingDigits: RoundingDigits;
   /** Error grading: weights points : errors in hundredths. */
   defaultPointsWeightC: number;
   defaultErrorsWeightC: number;
+  /** How long deleted items stay in the recycle bin. */
+  trashRetention: TrashRetention;
 }
 
 export interface LockInfo {
@@ -296,7 +312,46 @@ export interface NewExamInput {
   /** Points exams: per task (default) or only the total, whose maximum is totalMaxQp. */
   perTask?: boolean;
   totalMaxQp?: number;
+  /** Rounding of the exam's results; default: the setting for new exams. */
+  rounding?: RoundingRule;
 }
+
+/**
+ * A resit of a main exam: own date, teacher, tasks, maxima and point step. Everything else (kind,
+ * number, category, "points per task", error grading, rounding) is the main exam's.
+ */
+export interface NewResitInput {
+  parentExamId: number;
+  examDate: string;
+  teacher: string;
+  stepQp: StepQp;
+  /** Exams with points per task: copy the main exam's tasks, or taskCount new tasks. */
+  structure: 'copy' | 'tasks';
+  taskCount: number;
+  /** Total-only exams: the maximum of the resit (default: the main exam's). */
+  totalMaxQp?: number;
+  /** Students moved from the main exam into the resit. */
+  studentIds: number[];
+}
+
+export type TrashKind = 'class' | 'course' | 'student' | 'exam';
+
+/** An entry of the recycle bin. */
+export interface TrashItem {
+  id: number;
+  kind: TrashKind;
+  /** e.g. "10a", "Mathematik", "Müller, Anna", "Schulaufgabe 1 · Mathematik · 12.03.2026". */
+  title: string;
+  /** Where it was, e.g. "10a · 2025/26" or "10a · Mathematik". */
+  context: string;
+  deletedAt: string;
+  /** When it is erased for good (ISO), or null when the bin keeps items forever. */
+  expiresAt: string | null;
+  /** Number of results (points, marks, sums, errors) inside. */
+  entries: number;
+}
+
+export type TrashRetention = '1d' | '1w' | '1m' | '6m' | '1y' | '2y' | 'forever';
 
 export interface ExamPatch {
   kind?: string;
@@ -308,6 +363,7 @@ export interface ExamPatch {
   categoryId?: number | null;
   errorGrading?: boolean;
   perTask?: boolean;
+  rounding?: RoundingRule;
 }
 
 export interface ScoreChange {

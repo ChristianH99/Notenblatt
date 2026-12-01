@@ -138,9 +138,7 @@
 }
 .examKind {
   font-size: var(--fs-12);
-  max-width: 90px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .examDate {
   font-size: 11px;

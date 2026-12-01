@@ -3,11 +3,12 @@ import { fullKey } from '@shared/grading';
 import { formatGrade10, formatQp } from '@shared/parse/number';
 import { call } from '../api';
 import { Button, Dialog, uiStyles as u } from '../components/ui';
-import { save, useStore } from '../store';
+import { save, sheetOf, useStore } from '../store';
 import { ErrorKeyTable } from '../views/keyTables';
 
-export function FullKeyDialog({ onClose }: { onClose: () => void }): React.JSX.Element | null {
-  const exam = useStore((s) => s.exam);
+export function FullKeyDialog({ examId, onClose }: { examId: number; onClose: () => void }): React.JSX.Element | null {
+  // The sheet the key was asked for: the main exam or one of its resits.
+  const exam = useStore((s) => sheetOf(s.exam, examId));
   if (!exam) return null;
   const max = exam.tasks.reduce((a, t) => a + t.maxQp, 0);
   const rows = fullKey(exam.exam.scheme, max, exam.exam.stepQp).reverse();
