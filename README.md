@@ -7,7 +7,10 @@ Notenblatt is an offline Windows app for German teachers to grade exams. It repl
 - Grade key, average, "Note 5 und 6" share, distribution and chart are calculated automatically.
 - **Whole-class grade book:** written exams with points and oral marks ("Nur Note"), weighted by category (e.g. written : oral = 3 : 1), with a weighted overall average and final mark per student.
 - Optional **AES-256 encryption** of the database and a **custom storage folder**, e.g. on a network share used by several devices (one at a time).
-- Print and PDF in the layout of the grading sheet, anonymous grade distribution ("Notenspiegel") for the class, CSV export for Excel.
+- Print and PDF in the layout of the grading sheet, anonymous grade distribution ("Notenspiegel") for the class, **Excel** and CSV export; PDF and Excel files can be **protected with a password** (AES-256).
+- **Resits** ("Nachschreibtermin") with their own date, tasks and settings, shown below the exam; their grades count for the exam.
+- **Rounding** per exam (e.g. truncate exam grades) and per subject for the final mark.
+- **Recycle bin** for deleted classes, subjects, students and exams, erased for good after a chosen period (default 1 year).
 - Runs **offline**. All data stays on the device; the only network access is the optional update check against this repository's GitHub releases.
 - Short first-start tour and **in-app updates** with the release notes shown before installing.
 

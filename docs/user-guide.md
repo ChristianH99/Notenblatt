@@ -28,9 +28,13 @@ Grades are always calculated **per subject**: exams of different subjects of one
 
 1. In the subject, open the **"Gewichtung"** tab to check categories and weights, e.g. "Schriftlich ×3" and "Mündlich ×1". You can rename categories, add new ones (e.g. "Referat") and change the weights.
 2. To enter an oral mark, click **"Note „Mündlich“ eintragen"** in the **"Notenübersicht"** (or create a new exam with entry mode "Nur Note"). Then type the marks directly – as Notenpunkte (0–15) or grades (1,0–6,0), depending on the subject's grading system.
-3. The **"Notenübersicht"** of the subject shows all its grades, the average per category, the weighted **overall average** and the **final mark** of every student. Every exam counts with the weight of its category. "CSV" exports the overview for Excel.
+3. The **"Notenübersicht"** of the subject shows all its grades, the average per category, the weighted **overall average** and the **final mark** of every student. Every exam counts with the weight of its category. "Excel…" and "CSV" export the overview.
 
-The **grading system** (Notenpunkte or grades 1–6), the **rounding** (half up, at exactly x,5 in the student's favour, or truncate — used for all averages, the grade of exams with error grading and the final mark), the **final mark** (for grades 1–6 to whole grades or one decimal, or none), the **error weighting** (points : errors, default 1 : 1) and the **weights** are set **per subject** (subject → "Gewichtung"). All exams of a subject use its grading system. Under "Vorlage für neue Fächer" in the settings you define what new subjects start with; existing subjects are not affected.
+The **grading system** (Notenpunkte or grades 1–6), the **final rounding** ("Rundung Endnote": half up, at exactly x,5 in the student's favour, or truncate — used for the averages per category, the overall average and the final mark), the **final mark** (for grades 1–6 to whole grades or one decimal, or none), the **error weighting** (points : errors, default 1 : 1) and the **weights** are set **per subject** (subject → "Gewichtung"). All exams of a subject use its grading system.
+
+**Rounding of an exam:** every exam has its own rounding ("Rundung" in the exam's header, next to "Punkteschritt") for its average and the grade of exams with error grading. So exam grades can be truncated while the final mark is rounded half up. New exams take the default "Rundung neuer Prüfungen" from the settings; changing it never changes existing exams. After updating from an earlier version, every existing exam keeps the rounding its subject had, so no grade changes.
+
+Under "Vorlage für neue Fächer und Prüfungen" in the settings you define what new subjects and exams start with; existing ones are not affected.
 
 **Points per task or total only:** a new points exam asks only for the maximum and takes one total per student. Tick "Punkte je Aufgabe eingeben" to enter points per task (number of tasks, or the structure of an earlier exam). In the grid, white cells are entries and grey cells are calculated.
 
@@ -39,6 +43,17 @@ The **grading system** (Notenpunkte or grades 1–6), the **rounding** (half up,
 **Updating from an earlier version:** the subject used to be a field of each exam, and all exams of a class were averaged together. When you first start the new version, every class gets one subject for each subject name its exams used (upper/lower case is ignored), with the class's previous weighting, grading system and rounding. A class without exams gets no subject; add its subjects yourself.
 
 **Only the total known?** Type the points directly into the "Summe" cell. The task cells of that row turn grey and are locked until you clear the total again (Del).
+
+## Resits (Nachschreibtermin)
+
+If students missed an exam, add a **resit** to it: in the exam, "⋯" → **"Nachschreibtermin anlegen…"**. The resit has its own date, teacher, tasks and maximum points (the same as the exam, new tasks, or only the total), point step, error grading and rounding; kind, number and category are those of the exam. Absent students are preselected.
+
+- The resit appears on the same page, below the exam, under a divider with its date.
+- Students who write the resit stay in the exam's list, greyed and marked **"NT"**; their results are entered in the resit.
+- To move a student later, click their number in the exam → **"Zum Nachschreibtermin …"**; to move them back, click the number in the resit → **"Zurück in die Prüfung"**. Students with results cannot be moved (delete the results first).
+- The resit's grades **count for the exam**: the exam's average, grade distribution, "Note 5 und 6", Notenspiegel and its column in the "Notenübersicht" include them. Key table, points and task averages are shown per sheet.
+- Print, PDF, Excel and CSV are available for the resit on its own toolbar; the exam's Excel file contains a sheet for each resit.
+- Deleting a resit ("⋯" in its toolbar) moves its students back into the exam; it goes to the recycle bin like any exam.
 
 ## Tips
 
@@ -64,11 +79,12 @@ The in-app **"Hilfe"** page explains both grading formulas with examples and lis
 
 - Notenblatt's **only network connection is the update check** (see below). There is no telemetry and there are no error reports; everything else is blocked inside the app.
 - By default the data lives in your user profile (`%APPDATA%\Notenblatt`), or in a folder of your choice (settings → "Ordner öffnen").
-- **Deleting is final:** when you delete a student, a class, a subject or an exam, the data is also physically removed from the file.
+- **Recycle bin ("Papierkorb", at the bottom of the navigation):** deleted students, classes, subjects and exams go there first, with all their results, and can be restored. They are erased for good after the period chosen in the settings ("Papierkorb: Gelöschtes aufbewahren": 1 day, 1 week, 1 month, 6 months, **1 year** (default), 2 years or forever), or when you click "Endgültig löschen…" or "Papierkorb leeren…". Only then is the data physically removed from the file; until then it is still in the database and in backups. Something that belonged to a deleted class or subject can only be restored after that class or subject; Notenblatt tells you which entry to restore first.
 - **"Alle Daten löschen…"** (settings) removes all classes, grades and settings from this device.
 - **Retention period:** Notenblatt points out classes from school years that ended more than 12 months ago (configurable: 6/12/24 months or off).
 - **Backup** (settings → "Datensicherung…") creates a `.notenblatt` file that is **always encrypted with your password** (AES-256). It cannot be restored without the password. Keep the file safe – it contains personal data.
-- Data only leaves your device when you export something yourself (PDF, CSV, backup).
+- Data only leaves your device when you export something yourself (PDF, Excel, CSV, backup).
+- **PDF and Excel with a password:** "Als PDF speichern…", "Notenspiegel als PDF…" and "Excel…" ask whether to save without a password or **"Mit Kennwort schützen"**. Protected files are encrypted with AES-256 (the standard password protection of PDF and of Excel's "Encrypt with Password") and need the password to open, e.g. in Acrobat Reader, Edge or Excel. Notenblatt does not keep the password. CSV files cannot be protected.
 
 ## Updates
 

@@ -172,13 +172,18 @@ test('complete workflow on an empty database', async () => {
     await expect(page.locator(`#res-${Number(nr) - 1}`)).toHaveText(exp[2]);
   }
   const panel = page.getByTestId('panel');
-  // The exact average 4,517… is rounded by the subject's rule: truncated (default, as in the workbook) 4,51; kaufmännisch 4,52.
+  // The exact average 4,517… is rounded by the exam's own rule: truncated (default, as in the workbook) 4,51; kaufmännisch 4,52.
   await expect(panel.getByTestId('fig-avg')).toHaveText('4,51');
+  await expect(page.locator('#meta-rounding')).toHaveValue('truncate');
+  // The subject's rule is the final rounding only: changing it leaves the exam's average alone …
   await page.getByTestId('crumb').getByRole('button', { name: 'Biologie' }).click();
   await page.getByRole('tab', { name: 'Gewichtung' }).click();
   await page.locator('#cls-rounding').selectOption('half_up');
   await expect(page.locator('#cls-rounding')).toHaveValue('half_up');
   await navClick(page, 'Kurzarbeit 2 · 19.03.2025');
+  await expect(panel.getByTestId('fig-avg')).toHaveText('4,51');
+  // … the exam's rule (in the meta bar, like the point step) rounds it.
+  await page.locator('#meta-rounding').selectOption('half_up');
   await expect(panel.getByTestId('fig-avg')).toHaveText('4,52');
   await expect(panel.getByTestId('fig-low')).toHaveText('58,8 %');
   await expect(panel.getByTestId('count-band-5')).toHaveText('10');
@@ -266,6 +271,10 @@ test('complete workflow on an empty database', async () => {
   const pdfPath = path.join(outDir, 'exam.pdf');
   await mockSaveDialog(app, pdfPath);
   await page.getByRole('button', { name: 'Als PDF speichern…' }).click();
+  // Saved without a password (the default choice of the dialog).
+  const pdfDlg = page.getByRole('dialog', { name: 'Als PDF speichern' });
+  await expect(pdfDlg.getByLabel('Ohne Kennwort speichern')).toBeChecked();
+  await pdfDlg.getByRole('button', { name: 'Speichern unter…' }).click();
   await expectFlash(page, 'PDF gespeichert');
   const pdf = fs.readFileSync(pdfPath);
   expect(pdf.length).toBeGreaterThan(1000);
@@ -308,7 +317,7 @@ test('complete workflow on an empty database', async () => {
   const dlg = page.getByRole('dialog', { name: 'Schüler/in löschen' });
   await expect(dlg).toContainText('Albrecht, Anna');
   await expect(dlg).toContainText('8 Einträge in 1 Prüfung');
-  await dlg.getByRole('button', { name: 'Endgültig löschen' }).click();
+  await dlg.getByRole('button', { name: 'In den Papierkorb' }).click();
   await expect(page.getByRole('table', { name: 'Schülerliste' }).locator('tbody tr')).toHaveCount(20);
   await page.keyboard.press('Control+b');
   const navExams = page.getByRole('navigation', { name: 'Klassen und Prüfungen' }).locator('button', { hasText: /^Kurzarbeit 2 · / });
@@ -330,12 +339,19 @@ test('complete workflow on an empty database', async () => {
   await expect(del).toContainText('19 Schüler/innen');
   await expect(del).toContainText('1 Fach');
   await expect(del).toContainText('2 Prüfungen');
-  await expect(del.getByRole('button', { name: 'Endgültig löschen' })).toBeDisabled();
+  await expect(del.getByRole('button', { name: 'In den Papierkorb' })).toBeDisabled();
   await del.getByLabel(/Klassennamen/).fill('F-A11a');
-  await del.getByRole('button', { name: 'Endgültig löschen' }).click();
+  await del.getByRole('button', { name: 'In den Papierkorb' }).click();
   await expect(page.getByRole('heading', { name: 'Erste Schritte' })).toBeVisible();
   await page.keyboard.press('Control+b');
   await expect(page.getByText('Noch keine Klassen angelegt.')).toBeVisible();
+
+  // 12b — the student and the class are in the recycle bin until it is emptied
+  await page.getByTestId('nav-trash').click();
+  await expect(page.getByTestId('trash-table').locator('tbody tr')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Papierkorb leeren…' }).click();
+  await page.getByRole('dialog', { name: 'Papierkorb leeren' }).getByRole('button', { name: 'Endgültig löschen' }).click();
+  await expect(page.getByTestId('trash-empty')).toBeVisible();
 
   // 16 — no network request other than local app content during the whole run
   expect(await netLog(app)).toEqual([]);

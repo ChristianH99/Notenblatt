@@ -36,7 +36,7 @@ test('PDF output with error grading', async () => {
   for (const mode of ['exam', 'spiegel', 'key'] as const) {
     const file = path.join(outDir, `error-grading-${mode}.pdf`);
     await mockSaveDialog(app, file);
-    expect(await invoke<string | null>(page, 'output.pdf', { examId, mode })).toBe(file);
+    expect(await invoke<string | null>(page, 'output.pdf', { examId, mode, password: null })).toBe(file);
     const pdf = fs.readFileSync(file);
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   }
@@ -53,7 +53,7 @@ test('PDF output with error grading', async () => {
   await invoke(page, 'errors.set', { examId: totalId, changes: total.students.map((s, r) => ({ studentId: s.id, halfErrors: [0, 3, 5, 20, 8, 1, 12, 28][r] })) });
   const file = path.join(outDir, 'total-only-exam.pdf');
   await mockSaveDialog(app, file);
-  expect(await invoke<string | null>(page, 'output.pdf', { examId: totalId, mode: 'exam' })).toBe(file);
+  expect(await invoke<string | null>(page, 'output.pdf', { examId: totalId, mode: 'exam', password: null })).toBe(file);
   expect(await netLog(app)).toEqual([]);
   await app.close();
 });

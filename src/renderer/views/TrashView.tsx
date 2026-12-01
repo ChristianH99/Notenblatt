@@ -63,7 +63,7 @@ export function TrashView(): React.JSX.Element {
           </p>
         ) : (
           <>
-            <div className={s.section}>
+            <div className={s.section} style={{ overflowX: 'auto' }}>
               <table className={u.table} data-testid="trash-table">
                 <thead>
                   <tr>
@@ -89,9 +89,12 @@ export function TrashView(): React.JSX.Element {
                         <Button variant="quiet" icon="arrowUndo" onClick={() => void restore(it)}>
                           Wiederherstellen
                         </Button>{' '}
-                        <Button variant="quiet" icon="delete" onClick={() => useStore.setState({ dialog: { kind: 'eraseTrash', id: it.id, title: it.title } })}>
-                          Endgültig löschen…
-                        </Button>
+                        <Button
+                          variant="quiet"
+                          icon="delete"
+                          tip="Endgültig löschen…"
+                          onClick={() => useStore.setState({ dialog: { kind: 'eraseTrash', id: it.id, title: it.title } })}
+                        />
                       </td>
                     </tr>
                   ))}
