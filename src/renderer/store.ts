@@ -197,7 +197,8 @@ export async function saveOk(p: Promise<unknown>): Promise<boolean> {
 export async function refreshTree(): Promise<void> {
   const tree = await call('classes.tree');
   set({ tree });
-  await refreshTrash();
+  // The bin count (navigation) follows in the background; callers continue as soon as the tree is there.
+  void refreshTrash();
 }
 
 /** Re-reads the number of items in the recycle bin. */
@@ -227,10 +228,11 @@ export async function init(): Promise<void> {
     set({ startup, ready: true });
     return;
   }
-  await purgeTrash();
-  purgeTimer ??= setInterval(() => void purgeTrash(), 60 * 60 * 1000);
   const [settings, tree, trash] = await Promise.all([call('settings.get'), call('classes.tree'), call('trash.list')]);
   set({ startup, settings, tree, trashCount: trash.length, ready: true });
+  // Expired bin entries are erased after the start (and then every hour), without delaying it.
+  void purgeTrash();
+  purgeTimer ??= setInterval(() => void purgeTrash(), 60 * 60 * 1000);
   if (startup.corrupt) set({ dialog: { kind: 'corrupt', renamedTo: startup.corrupt.renamedTo } });
   else if (startup.onboarding) set({ dialog: { kind: 'onboarding' } });
   void checkForUpdateOnStart();

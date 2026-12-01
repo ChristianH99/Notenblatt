@@ -8,11 +8,11 @@
     "height": 562
   },
   "grid": {
-    "width": 921,
+    "width": 920,
     "height": 721
   },
   "error-grading": {
-    "width": 921,
+    "width": 920,
     "height": 721
   },
   "overview-final": {
@@ -21,14 +21,14 @@
   },
   "weighting": {
     "width": 852,
-    "height": 441
+    "height": 481
   },
   "paste-names": {
-    "width": 721,
+    "width": 720,
     "height": 547
   },
   "new-exam": {
-    "width": 561,
+    "width": 560,
     "height": 639
   },
   "settings-storage": {
@@ -37,6 +37,6 @@
   },
   "settings-template": {
     "width": 880,
-    "height": 400
+    "height": 541
   }
 }
