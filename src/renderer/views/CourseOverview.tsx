@@ -7,6 +7,7 @@ import type { OverviewData } from '@shared/types';
 import { call } from '../api';
 import { Button } from '../components/ui';
 import { flash, openExam, save, useStore } from '../store';
+import { fitWidth } from '../textWidth';
 import o from './overview.module.css';
 
 const cx = (...c: (string | false | null | undefined)[]): string => c.filter(Boolean).join(' ');
@@ -20,6 +21,11 @@ export function CourseOverview({ courseId }: { courseId: number }): React.JSX.El
   }, [courseId, tree, version]);
   const ov: Overview | null = useMemo(() => (data ? buildOverview(data) : null), [data]);
   if (!data || !ov) return <div />;
+  // Name columns and exam headings as wide as their texts, so nothing is cut off.
+  const nameW = fitWidth(ov.rows.map((r) => r.student.lastName), 13, 140, 17);
+  const firstW = fitWidth(ov.rows.map((r) => r.student.firstName), 13, 110, 17);
+  const nameStyle = { left: 40, minWidth: nameW, maxWidth: nameW };
+  const firstStyle = { left: 40 + nameW, minWidth: firstW, maxWidth: firstW };
 
   const groups: { name: string; span: number; key: string }[] = [];
   for (const col of ov.columns) {
@@ -64,10 +70,10 @@ export function CourseOverview({ courseId }: { courseId: number }): React.JSX.El
                 <th rowSpan={2} className={cx(o.sticky, o.nr)}>
                   Nr
                 </th>
-                <th rowSpan={2} className={cx(o.sticky, o.name)} style={{ left: 40 }}>
+                <th rowSpan={2} className={cx(o.sticky, o.name)} style={nameStyle}>
                   Name
                 </th>
-                <th rowSpan={2} className={cx(o.sticky, o.first, o.lastLeft)} style={{ left: 180 }}>
+                <th rowSpan={2} className={cx(o.sticky, o.first, o.lastLeft)} style={firstStyle}>
                   Vorname
                 </th>
                 {groups.map((g) => (
@@ -86,7 +92,11 @@ export function CourseOverview({ courseId }: { courseId: number }): React.JSX.El
               </tr>
               <tr>
                 {ov.columns.map((col) => (
-                  <th key={col.exam.id} className={cx(o.examHead, !col.included && o.excluded)} title={col.reason ? `${col.title}\nNicht gewertet: ${col.reason}` : col.title}>
+                  <th
+                    key={col.exam.id}
+                    className={cx(o.examHead, !col.included && o.excluded)}
+                    style={{ minWidth: fitWidth([col.exam.kind], 12, 64, 17, true) }}
+                    title={col.reason ? `${col.title}\nNicht gewertet: ${col.reason}` : col.title}>
                     <button type="button" className={o.examBtn} onClick={() => void openExam(col.exam.id)}>
                       <span className={o.examKind}>{col.exam.kind}</span>
                       <span className={o.examDate}>{formatDateDe(col.exam.examDate).slice(0, 6)}</span>
@@ -105,10 +115,10 @@ export function CourseOverview({ courseId }: { courseId: number }): React.JSX.El
               {ov.rows.map((r) => (
                 <tr key={r.student.id} data-student={r.student.lastName}>
                   <td className={cx(o.sticky, o.nr)}>{r.nr}</td>
-                  <td className={cx(o.sticky, o.name)} style={{ left: 40 }}>
+                  <td className={cx(o.sticky, o.name)} style={nameStyle}>
                     {r.student.lastName}
                   </td>
-                  <td className={cx(o.sticky, o.first, o.lastLeft)} style={{ left: 180 }}>
+                  <td className={cx(o.sticky, o.first, o.lastLeft)} style={firstStyle}>
                     {r.student.firstName}
                   </td>
                   {r.cells.map((cell, ci) => {

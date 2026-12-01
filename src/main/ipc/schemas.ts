@@ -176,11 +176,9 @@ export const SCHEMAS: Record<ApiMethod, z.ZodType> = {
       examDate: isoDate,
       teacher: text(100),
       stepQp: step,
-      structure: z.enum(['copy', 'tasks', 'total']),
+      structure: z.enum(['copy', 'tasks']),
       taskCount: z.number().int().min(0).max(200),
       totalMaxQp: qp.optional(),
-      errorGrading: z.boolean(),
-      rounding,
       studentIds,
     })
     .strict(),

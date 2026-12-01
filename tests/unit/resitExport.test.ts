@@ -86,6 +86,24 @@ describe('exam model with resits', () => {
     expect(r.combined).toBe(r.stats);
   });
 
+  it('with error grading the averages of both part grades cover the exam and its resit', () => {
+    const d = withResit();
+    // as in the app: the main exam has error grading like its resit (one task of 20 points here)
+    const main: ExamData = {
+      ...d,
+      exam: { ...d.exam, errorGrading: true, perTask: false },
+      tasks: [{ id: 11, examId: 1, position: 0, label: 'Gesamt', maxQp: 80 }],
+      scores: [{ taskId: 11, studentId: 10, qp: 80 }, { taskId: 11, studentId: 11, qp: 40 }],
+      errors: [{ studentId: 10, halfErrors: 0 }, { studentId: 11, halfErrors: 8 }],
+    };
+    const m = buildExamModel(main);
+    // points part: 1,0 · 3,5 · 1,5 (Dietz) · 5,0 (Engel, points only) → 11,0 / 4 = 2,75
+    expect(m.combined.pointsGradeAvgHundredths).toBe(275);
+    // errors part: 1,0 · 2,2 (4 errors) · 1,6 (2 errors) → 4,8 / 3 = 1,60
+    expect(m.combined.errorsGradeAvgHundredths).toBe(160);
+    expect(m.stats.pointsGradeAvgHundredths).toBe(225);
+  });
+
   it('a moved student whose resit is missing has no result', () => {
     const d = withResit();
     const m = buildExamModel(d);
@@ -158,7 +176,8 @@ describe('Excel tables', () => {
 
   it('a resit on its own, a mark-only exam and Notenpunkte', () => {
     const d = withResit();
-    expect(examWorkbook(d.resits[0] as ExamData).map((s) => s.name)).toEqual(['Nachschreibtermin', 'Auswertung']);
+    // A resit on its own has no evaluation: its grades count for the exam.
+    expect(examWorkbook(d.resits[0] as ExamData).map((s) => s.name)).toEqual(['Nachschreibtermin']);
     const marks = data({
       exam: exam({ entryMode: 'grade', scheme: 'NP15' }),
       course: course({ gradingSystem: 'NP15' }),

@@ -172,19 +172,22 @@ test('complete workflow on an empty database', async () => {
     await expect(page.locator(`#res-${Number(nr) - 1}`)).toHaveText(exp[2]);
   }
   const panel = page.getByTestId('panel');
-  // The exact average 4,517… is rounded by the exam's own rule: truncated (default, as in the workbook) 4,51; kaufmännisch 4,52.
+  // The exact average 4,517… is truncated (default, as in the workbook): 4,51.
   await expect(panel.getByTestId('fig-avg')).toHaveText('4,51');
+  // Points only: no grade is rounded, so the exam shows no rounding field …
+  await expect(page.locator('#meta-rounding')).toHaveCount(0);
+  // … with error grading it appears (and goes again)
+  await page.locator('#meta-errors').check();
   await expect(page.locator('#meta-rounding')).toHaveValue('truncate');
-  // The subject's rule is the final rounding only: changing it leaves the exam's average alone …
+  await page.locator('#meta-errors').uncheck();
+  await expect(page.locator('#meta-rounding')).toHaveCount(0);
+  // The subject's rule is the final rounding only: changing it leaves the exam's average alone
   await page.getByTestId('crumb').getByRole('button', { name: 'Biologie' }).click();
   await page.getByRole('tab', { name: 'Gewichtung' }).click();
   await page.locator('#cls-rounding').selectOption('half_up');
   await expect(page.locator('#cls-rounding')).toHaveValue('half_up');
   await navClick(page, 'Kurzarbeit 2 · 19.03.2025');
   await expect(panel.getByTestId('fig-avg')).toHaveText('4,51');
-  // … the exam's rule (in the meta bar, like the point step) rounds it.
-  await page.locator('#meta-rounding').selectOption('half_up');
-  await expect(panel.getByTestId('fig-avg')).toHaveText('4,52');
   await expect(panel.getByTestId('fig-low')).toHaveText('58,8 %');
   await expect(panel.getByTestId('count-band-5')).toHaveText('10');
   await expect(panel.getByTestId('count-band-4')).toHaveText('7');

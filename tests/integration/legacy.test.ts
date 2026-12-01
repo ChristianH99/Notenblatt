@@ -122,8 +122,7 @@ describe('migration of an existing schema-6 database', () => {
     const absent = d.students.filter((s) => s.status === 'absent').map((s) => s.id);
     // Students without results can be moved; the absent ones have none.
     const resit = repo.createResit({
-      parentExamId: d.exam.id, examDate: '2026-06-01', teacher: '', stepQp: 2, structure: 'total', taskCount: 0, totalMaxQp: 80,
-      errorGrading: false, rounding: 'truncate', studentIds: absent,
+      parentExamId: d.exam.id, examDate: '2026-06-01', teacher: '', stepQp: d.exam.stepQp, structure: 'copy', taskCount: 0, studentIds: absent,
     });
     const after = snapshotResults(repo) as typeof snap;
     // Every other course is unchanged; in this course only the exam with the resit differs.

@@ -135,7 +135,8 @@ export function examWorkbook(data: ExamData): XSheet[] {
     const t = resultsSheet(r, '');
     sheets.push({ name: sheetName(`Nachschreibtermin ${formatDateDe(r.data.exam.examDate)}`, taken), rows: t.rows, headerRows: t.headerRows, widths: t.widths });
   }
-  sheets.push({ name: sheetName('Auswertung', taken), rows: summarySheet(model, data.schoolClass.name), headerRows: 0, widths: [34, 30, 10] });
+  // A resit on its own has no evaluation: its grades are part of its exam's.
+  if (data.exam.parentExamId === null) sheets.push({ name: sheetName('Auswertung', taken), rows: summarySheet(model, data.schoolClass.name), headerRows: 0, widths: [34, 30, 10] });
   return sheets;
 }
 

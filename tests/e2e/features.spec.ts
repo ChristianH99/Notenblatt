@@ -76,9 +76,12 @@ test('resit: created from the exam, students moved in and out, results count for
   await dlg.getByLabel('Engel, Emil').check();
   await dlg.locator('#nt-date').fill('24.03.2026');
   await dlg.locator('#nt-teacher').fill('Herr Lang');
-  await dlg.getByLabel('Nur die Gesamtpunktzahl').check();
+  // The exam is total-only, so is the resit: only its maximum is asked (the exam's by default); no
+  // error grading or rounding of its own.
+  await expect(dlg.locator('#nt-max')).toHaveValue('20');
+  await expect(dlg.getByRole('checkbox', { name: /Fehlerbewertung/ })).toHaveCount(0);
+  await expect(dlg.locator('#nt-rounding')).toHaveCount(0);
   await dlg.getByRole('button', { name: 'Anlegen' }).click();
-  await expect(dlg.getByText('Bitte die Höchstpunktzahl eingeben.')).toHaveCount(0);
   await expect(dlg).toBeHidden();
 
   const section = page.locator('[data-testid^="resit-"]');
@@ -86,7 +89,13 @@ test('resit: created from the exam, students moved in and out, results count for
   const resitId = Number((await section.getAttribute('data-testid'))?.slice('resit-'.length));
   await expect(section.getByRole('heading', { name: /^Nachschreibtermin am/ })).toContainText('Nachschreibtermin am 24.03.2026');
   await expect(section.locator(`#nt${resitId}-cell--1-0`)).toHaveText('20');
-  await expect(page.locator(`#nt${resitId}-meta-rounding`)).toHaveValue('truncate');
+  // The resit's info bar: date, teacher and point step only
+  await expect(section.getByRole('group', { name: 'Angaben zum Nachschreibtermin' }).locator('input, select')).toHaveCount(3);
+  await expect(page.locator(`#nt${resitId}-meta-step`)).toHaveValue('2');
+  // No statistics of its own: no panel and no average rows in its grid
+  await expect(section.getByRole('complementary')).toHaveCount(0);
+  await expect(section.getByRole('grid').locator('tfoot')).toHaveCount(0);
+  await expect(section.getByRole('button', { name: 'Weitere Aktionen Nachschreibtermin' })).toBeVisible();
   // In the exam the moved students are greyed and locked.
   await expect(page.locator('#res-3')).toHaveText('→ NT');
   await expect(page.locator('#res-4')).toHaveText('→ NT');
@@ -108,14 +117,21 @@ test('resit: created from the exam, students moved in and out, results count for
   await expect(rc(1)).toHaveText('');
   await page.keyboard.press('Control+y');
   await expect(rc(1)).toHaveText('4');
-  await expect(page.getByTestId(`panel-${resitId}`).getByTestId('fig-avg')).toHaveText('3,25');
   // The exam's figures include the resit: (10 + 35 + 22 + 15 + 50) / 5 = 26,4 → 2,64
   await expect(panel.getByTestId('fig-avg')).toHaveText('2,64');
   await expect(panel.getByTestId('fig-written')).toHaveText('5 / 6');
   await expect(panel.getByTestId('panel-with-resits')).toContainText('2 Schüler/innen');
+  // … as do the average in the exam's grid and its key table
+  await expect(page.locator('#avg-grade')).toHaveText('2,64');
+  await expect(panel.getByTestId('count-band-2')).toHaveText('2'); // Cramer 2,2 and Dietz 1,5 (resit)
+  // The resit's menu has no Notenspiegel
+  await section.getByRole('button', { name: 'Weitere Aktionen Nachschreibtermin' }).click();
+  await expect(page.getByRole('menuitem', { name: /Notenspiegel/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
-  // Move Fuchs (no results) via the row menu, and back again
-  await page.locator('#nr-5').click();
+  // Move Fuchs (no results) via the menu of a right click on the student, and back again
+  await page.locator('tr[data-student]').filter({ hasText: 'Fuchs' }).first().getByText('Fuchs').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Fehlt' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Zum Nachschreibtermin am 24.03.2026' }).click();
   await expect(page.locator('#res-5')).toHaveText('→ NT');
   await expect(section.getByRole('grid').locator('tbody tr')).toHaveCount(3);
@@ -391,6 +407,11 @@ test('existing database of the previous version: same results, new options for n
   await dlg.locator('#ex-max').fill('30');
   await dlg.getByRole('button', { name: 'Prüfung anlegen' }).click();
   await expect(dlg).toBeHidden();
+  const st = await invoke<{ lastExamId: number }>(page, 'settings.get');
+  expect((await invoke<{ exam: { rounding: string } }>(page, 'exams.get', { id: st.lastExamId })).exam.rounding).toBe('half_favor');
+  // Points only: nothing is rounded, so no rounding field; with error grading it appears
+  await expect(page.locator('#meta-rounding')).toHaveCount(0);
+  await page.locator('#meta-errors').check();
   await expect(page.locator('#meta-rounding')).toHaveValue('half_favor');
   // … while the old exam keeps its rule
   await navClick(page, '10a');

@@ -27,8 +27,7 @@ const examInput = (courseId: number, over: Partial<NewExamInput> = {}): NewExamI
   copyFromExamId: null, categoryId: null, entryMode: 'points', errorGrading: false, ...over,
 });
 const resitInput = (parentExamId: number, studentIds: number[], over: Partial<NewResitInput> = {}): NewResitInput => ({
-  parentExamId, examDate: '2026-03-24', teacher: 'Herr B', stepQp: 2, structure: 'copy', taskCount: 0, errorGrading: false,
-  rounding: 'half_up', studentIds, ...over,
+  parentExamId, examDate: '2026-03-24', teacher: 'Herr B', stepQp: 2, structure: 'copy', taskCount: 0, studentIds, ...over,
 });
 
 /** Class 10a with 5 students and the subject Mathematik in grades 1–6 (linear). */
@@ -52,11 +51,15 @@ function setup(): { cls: number; course: number; st: number[]; exam: number; tas
 }
 
 describe('resits', () => {
-  it('a resit has its own date, structure and settings and only the moved students', () => {
+  it('a resit has its own date, teacher, tasks and point step; everything else is the exam\'s', () => {
     const { st, exam, course } = setup();
-    const r = repo.createResit(resitInput(exam, [st[3]!, st[4]!], { stepQp: 1, rounding: 'half_favor', errorGrading: true }));
+    repo.updateExam(exam, { rounding: 'half_favor' });
+    const r = repo.createResit(resitInput(exam, [st[3]!, st[4]!], { stepQp: 1 }));
     const d = repo.getExamData(r);
-    expect(d.exam).toMatchObject({ parentExamId: exam, courseId: course, kind: 'Schulaufgabe', number: '1', examDate: '2026-03-24', teacher: 'Herr B', stepQp: 1, rounding: 'half_favor', errorGrading: true, scheme: 'LIN6' });
+    expect(d.exam).toMatchObject({
+      parentExamId: exam, courseId: course, kind: 'Schulaufgabe', number: '1', examDate: '2026-03-24', teacher: 'Herr B', stepQp: 1,
+      rounding: 'half_favor', errorGrading: false, perTask: true, scheme: 'LIN6',
+    });
     expect(d.exam.categoryId).toBe(repo.getExamData(exam).exam.categoryId);
     expect(d.tasks.map((t) => [t.label, t.maxQp])).toEqual([['1', 40], ['2', 40]]);
     expect(d.students.map((s) => [s.lastName, s.status])).toEqual([['Dietz', 'present'], ['Engel', 'present']]);
@@ -70,15 +73,21 @@ describe('resits', () => {
     expect(main.students.map((_, i) => statusText(m, i))).toEqual(['teilgenommen', 'teilgenommen', 'teilgenommen', 'Nachschreibtermin', 'Nachschreibtermin']);
   });
 
-  it('total-only and new-task structures; resits are not in the lists but in the copy list', () => {
+  it('other tasks, a total-only exam with its own maximum; resits are not in the lists but in the copy list', () => {
     const { st, exam, course } = setup();
-    const r1 = repo.createResit(resitInput(exam, [st[3]!], { structure: 'total', totalMaxQp: 100 }));
-    expect(repo.getExamData(r1).exam.perTask).toBe(false);
-    expect(repo.tasks(r1).map((t) => [t.label, t.maxQp])).toEqual([['Gesamt', 100]]);
     const r2 = repo.createResit(resitInput(exam, [st[4]!], { structure: 'tasks', taskCount: 3 }));
     expect(repo.tasks(r2)).toHaveLength(3);
-    expect(() => repo.createResit(resitInput(exam, [], { structure: 'total', totalMaxQp: 0 }))).toThrow(UserError);
-    expect(repo.classTree()[0]!.courses.find((k) => k.id === course)!.exams.map((e) => e.id)).toEqual([exam]);
+    expect(repo.getExamData(r2).exam.perTask).toBe(true);
+    // A total-only exam: the resit is total-only too, with the exam's maximum or its own
+    const total = repo.createExam(examInput(course, { perTask: false, totalMaxQp: 80, number: '2' }));
+    const r1 = repo.createResit(resitInput(total, [st[3]!], { totalMaxQp: 100 }));
+    expect(repo.getExamData(r1).exam.perTask).toBe(false);
+    expect(repo.tasks(r1).map((t) => [t.label, t.maxQp])).toEqual([['Gesamt', 100]]);
+    const r3 = repo.createResit(resitInput(total, []));
+    expect(repo.tasks(r3).map((t) => [t.label, t.maxQp])).toEqual([['Gesamt', 80]]);
+    expect(() => repo.createResit(resitInput(total, [], { totalMaxQp: 0 }))).toThrow(UserError);
+    expect(() => repo.createResit(resitInput(total, [], { totalMaxQp: 3, stepQp: 2 }))).toThrow(/Schritte/);
+    expect(repo.classTree()[0]!.courses.find((k) => k.id === course)!.exams.map((e) => e.id).sort()).toEqual([exam, total].sort());
     expect(repo.allExams().find((e) => e.id === r1)!.title).toContain('Nachschreibtermin');
     expect(() => repo.createResit(resitInput(r1, []))).toThrow(/keinen eigenen/);
     expect(() => repo.duplicateExam(r1)).toThrow(UserError);
@@ -113,8 +122,12 @@ describe('resits', () => {
     expect(before.stats.participants).toBe(3);
     // (10 + 35 + 35) / 3 = 26,67 → 2,66 (truncated)
     expect(before.stats.gradeAvgHundredths).toBe(266);
-    const r = repo.createResit(resitInput(exam, [st[3]!, st[4]!], { structure: 'total', totalMaxQp: 100 }));
-    repo.setTotals(r, [{ studentId: st[3]!, qp: 100 }, { studentId: st[4]!, qp: 0 }]);
+    const r = repo.createResit(resitInput(exam, [st[3]!, st[4]!]));
+    const rt = repo.tasks(r).map((t) => t.id);
+    repo.setScores(r, [
+      { taskId: rt[0]!, studentId: st[3]!, qp: 40 }, { taskId: rt[1]!, studentId: st[3]!, qp: 40 },
+      { taskId: rt[0]!, studentId: st[4]!, qp: 0 }, { taskId: rt[1]!, studentId: st[4]!, qp: 0 },
+    ]);
     const m = buildExamModel(repo.getExamData(exam));
     // The main sheet alone is unchanged …
     expect(m.stats.participants).toBe(3);
@@ -130,15 +143,36 @@ describe('resits', () => {
     expect(o.rows.map((row) => row.cells[0]!.text)).toEqual(['1,0', '3,5', '3,5', '1,0', '6,0']);
   });
 
-  it('kind, number and category follow the main exam; the grading system switches resits too', () => {
+  it('kind, number, category, error grading, points per task and rounding follow the main exam', () => {
     const { st, exam, course } = setup();
-    const r = repo.createResit(resitInput(exam, [st[3]!], { structure: 'total', totalMaxQp: 20 }));
+    const r = repo.createResit(resitInput(exam, [st[3]!]));
     const oral = repo.categories(course)[1]!.id;
-    repo.updateExam(exam, { kind: 'Klausur', number: '2', categoryId: oral });
-    expect(repo.getExamData(r).exam).toMatchObject({ kind: 'Klausur', number: '2', categoryId: oral });
+    repo.updateExam(exam, { kind: 'Klausur', number: '2', categoryId: oral, errorGrading: true, rounding: 'half_up' });
+    expect(repo.getExamData(r).exam).toMatchObject({ kind: 'Klausur', number: '2', categoryId: oral, errorGrading: true, rounding: 'half_up' });
+    // Only date, teacher and point step can be set on the resit itself
     expect(() => repo.updateExam(r, { kind: 'X' })).toThrow(/Nachschreibtermins/);
-    repo.updateExam(r, { examDate: '2026-04-01', teacher: 'C', rounding: 'truncate', perTask: true });
-    expect(repo.getExamData(r).exam).toMatchObject({ examDate: '2026-04-01', teacher: 'C', rounding: 'truncate', perTask: true });
+    for (const p of [{ errorGrading: false }, { perTask: false }, { rounding: 'truncate' as const }]) {
+      expect(() => repo.updateExam(r, p)).toThrow(/sind die der Prüfung/);
+    }
+    repo.updateExam(r, { examDate: '2026-04-01', teacher: 'C', stepQp: 1 });
+    expect(repo.getExamData(r).exam).toMatchObject({ examDate: '2026-04-01', teacher: 'C', stepQp: 1 });
+    // Error grading cannot be switched off while the resit holds error counts
+    repo.setErrors(r, [{ studentId: st[3]!, halfErrors: 4 }]);
+    expect(() => repo.updateExam(exam, { errorGrading: false })).toThrow(/Fehler eingetragen/);
+    repo.setErrors(r, [{ studentId: st[3]!, halfErrors: null }]);
+    repo.updateExam(exam, { errorGrading: false });
+    expect(repo.getExamData(r).exam.errorGrading).toBe(false);
+    // Total only: refused while the resit has several tasks; afterwards both are total-only
+    const one = repo.tasks(exam)[1]!.id;
+    repo.setScores(exam, [{ taskId: one, studentId: st[0]!, qp: null }, { taskId: one, studentId: st[1]!, qp: null }, { taskId: one, studentId: st[2]!, qp: null }]);
+    repo.deleteTask(one);
+    expect(() => repo.updateExam(exam, { perTask: false })).toThrow(/im Nachschreibtermin/);
+    repo.deleteTask(repo.tasks(r)[1]!.id);
+    repo.updateExam(exam, { perTask: false });
+    expect(repo.getExamData(r).exam.perTask).toBe(false);
+    // Back to points per task: the resit follows, its single task is renamed like the exam's
+    repo.updateExam(exam, { perTask: true });
+    expect(repo.getExamData(r).exam.perTask).toBe(true);
     repo.updateCourseGrading(course, { gradingSystem: 'NP15' });
     expect(repo.getExamData(r).exam.scheme).toBe('NP15');
   });

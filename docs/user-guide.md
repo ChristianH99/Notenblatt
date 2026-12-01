@@ -32,7 +32,7 @@ Grades are always calculated **per subject**: exams of different subjects of one
 
 The **grading system** (Notenpunkte or grades 1–6), the **final rounding** ("Rundung Endnote": half up, at exactly x,5 in the student's favour, or truncate — used for the averages per category, the overall average and the final mark), the **final mark** (for grades 1–6 to whole grades or one decimal, or none), the **error weighting** (points : errors, default 1 : 1) and the **weights** are set **per subject** (subject → "Gewichtung"). All exams of a subject use its grading system.
 
-**Rounding of an exam:** every exam has its own rounding ("Rundung" in the exam's header, next to "Punkteschritt") for its average and the grade of exams with error grading. So exam grades can be truncated while the final mark is rounded half up. New exams take the default "Rundung neuer Prüfungen" from the settings; changing it never changes existing exams. After updating from an earlier version, every existing exam keeps the rounding its subject had, so no grade changes.
+**Rounding of an exam:** an exam with error grading has its own rounding ("Rundung" in the exam's header, shown only while error grading is on, because only then is a student's grade rounded) for the grade from points and errors and the exam's average. So exam grades can be truncated while the final mark is rounded half up. New exams take the default "Rundung bei Fehlerbewertung" from the settings; changing it never changes existing exams. After updating from an earlier version, every existing exam keeps the rounding its subject had, so no grade changes.
 
 Under "Vorlage für neue Fächer und Prüfungen" in the settings you define what new subjects and exams start with; existing ones are not affected.
 
@@ -46,13 +46,13 @@ Under "Vorlage für neue Fächer und Prüfungen" in the settings you define what
 
 ## Resits (Nachschreibtermin)
 
-If students missed an exam, add a **resit** to it: in the exam, "⋯" → **"Nachschreibtermin anlegen…"**. The resit has its own date, teacher, tasks and maximum points (the same as the exam, new tasks, or only the total), point step, error grading and rounding; kind, number and category are those of the exam. Absent students are preselected.
+If students missed an exam, add a **resit** to it: in the exam, "⋯" → **"Nachschreibtermin anlegen…"**. Only its date, teacher, tasks with their maximum points (the exam's, or other tasks) and point step are its own; "Punkte je Aufgabe", error grading, rounding, kind, number and category are always those of the exam. Absent students are preselected.
 
 - The resit appears on the same page, below the exam, under a divider with its date.
 - Students who write the resit stay in the exam's list, greyed and marked **"NT"**; their results are entered in the resit.
-- To move a student later, click their number in the exam → **"Zum Nachschreibtermin …"**; to move them back, click the number in the resit → **"Zurück in die Prüfung"**. Students with results cannot be moved (delete the results first).
-- The resit's grades **count for the exam**: the exam's average, grade distribution, "Note 5 und 6", Notenspiegel and its column in the "Notenübersicht" include them. Key table, points and task averages are shown per sheet.
-- Print, PDF, Excel and CSV are available for the resit on its own toolbar; the exam's Excel file contains a sheet for each resit.
+- To move a student later, click their number or right-click the student in the exam → **"Zum Nachschreibtermin …"**; to move them back, do the same in the resit → **"Zurück in die Prüfung"**. Students with results cannot be moved (delete the results first). The same menu holds "Teilgenommen" / "Fehlt".
+- The resit has **no statistics of its own**: its grades count for the exam, whose evaluation (average, part grades, distribution, "Note 5 und 6"), grade average in the grid, Notenspiegel and column in the "Notenübersicht" include them. The grade key belongs to each sheet's points.
+- Print, PDF, Excel and CSV of the resit's sheet are on its own toolbar; the exam's Excel file contains a sheet for each resit.
 - Deleting a resit ("⋯" in its toolbar) moves its students back into the exam; it goes to the recycle bin like any exam.
 
 ## Tips

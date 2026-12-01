@@ -96,21 +96,22 @@ export function HelpView(): React.JSX.Element {
         <h2>Auswertung</h2>
         <p>
           Gewertet werden nur Schüler/innen mit Status „teilgenommen“ und mindestens einem Eintrag. Leere Zellen zählen in einer begonnenen Zeile als 0 Punkte; die Summe
-          erhält dann eine gelbe Markierung. Der Durchschnitt der Prüfung wird auf zwei Nachkommastellen nach der <b>Rundung der Prüfung</b> angezeigt
-          (im Kopf der Prüfung: kaufmännisch, bei x,5 zugunsten der Schülerin bzw. des Schülers oder abgeschnitten).
+          erhält dann eine gelbe Markierung. Der Durchschnitt der Prüfung wird auf zwei Nachkommastellen angezeigt; bei Prüfungen mit Fehlerbewertung
+          nach der <b>Rundung der Prüfung</b> (im Kopf der Prüfung), sonst abgeschnitten bzw. nach der Vorgabe beim Anlegen.
         </p>
 
         <h2>Nachschreibtermin</h2>
         <p>
-          Hat jemand eine Prüfung versäumt, legen Sie im Menü „⋯“ der Prüfung einen <b>Nachschreibtermin</b> an. Er hat ein eigenes Datum, eigene Aufgaben
-          und Höchstpunkte, einen eigenen Punkteschritt, eine eigene Fehlerbewertung und Rundung; Art, Nummer und Kategorie sind die der Prüfung. Er steht auf
-          derselben Seite unter der Prüfung. Fehlende Schüler/innen sind beim Anlegen schon ausgewählt.
+          Hat jemand eine Prüfung versäumt, legen Sie im Menü „⋯“ der Prüfung einen <b>Nachschreibtermin</b> an. Eigene Angaben sind nur Datum, Lehrkraft,
+          Aufgaben mit ihren Höchstpunkten und der Punkteschritt; „Punkte je Aufgabe“, Fehlerbewertung, Rundung, Art, Nummer und Kategorie übernimmt er von der
+          Prüfung. Er steht auf derselben Seite unter der Prüfung. Fehlende Schüler/innen sind beim Anlegen schon ausgewählt.
         </p>
         <p>
           Wer nachschreibt, bleibt in der Liste der Prüfung, grau und mit „NT“ markiert; Ergebnisse werden im Nachschreibtermin eingetragen. Verschieben können
-          Sie über die Nummer der Schülerin bzw. des Schülers („Zum Nachschreibtermin …“, „Zurück in die Prüfung“) – nur solange dort noch keine Ergebnisse
-          stehen. Die Noten des Nachschreibtermins zählen zur Prüfung: Durchschnitt, Notenverteilung, „Note 5 und 6“, Notenspiegel und die Spalte der Prüfung in
-          der Notenübersicht enthalten sie. Notenschlüssel, Punkte und Aufgabendurchschnitte gelten jeweils nur für den eigenen Termin.
+          Sie mit einem Klick auf die Nummer oder einem Rechtsklick auf die Schülerin bzw. den Schüler („Zum Nachschreibtermin …“, „Zurück in die Prüfung“) –
+          nur solange dort noch keine Ergebnisse stehen. Der Nachschreibtermin hat <b>keine eigene Auswertung</b>: Seine Noten zählen zur Prüfung, deren
+          Auswertung (Durchschnitt, Teilnoten, Notenverteilung, „Note 5 und 6“), Notenspiegel und Spalte in der Notenübersicht sie enthalten. Der Notenschlüssel
+          gilt für die Punkte des jeweiligen Termins.
         </p>
 
         <h2>Mündliche Noten, Kategorien und Gesamtdurchschnitt</h2>
@@ -126,8 +127,9 @@ export function HelpView(): React.JSX.Element {
         </p>
         <p>
           Es gibt zwei <b>Rundungen</b>, jeweils kaufmännisch (ab x,5 zur höheren Zahl), bei genau x,5 zugunsten der Schülerin bzw. des Schülers (bei Noten
-          1–6 also 2,5 → 2) oder abgeschnitten. Die <b>Rundung der Prüfung</b> (im Kopf der Prüfung) gilt für ihren Durchschnitt und die Note von Prüfungen mit
-          Fehlerbewertung; neue Prüfungen übernehmen die Vorgabe aus den Einstellungen. Die <b>Rundung der Endnote</b> (je Fach unter „Gewichtung“) gilt für
+          1–6 also 2,5 → 2) oder abgeschnitten. Die <b>Rundung der Prüfung</b> erscheint im Kopf einer Prüfung mit Fehlerbewertung – nur dort wird die Note
+          einer Schülerin bzw. eines Schülers gerundet (aus Punkten und Fehlern); sie gilt auch für den Durchschnitt der Prüfung. Neue Prüfungen übernehmen die
+          Vorgabe „Rundung bei Fehlerbewertung“ aus den Einstellungen. Die <b>Rundung der Endnote</b> (je Fach unter „Gewichtung“) gilt für
           die Durchschnitte je Kategorie, den Gesamtdurchschnitt (zwei Nachkommastellen) und die Endnote. So können z. B. Prüfungsnoten abgeschnitten und die
           Endnote kaufmännisch gerundet werden. Gerundet wird immer aus dem exakten Wert. Die <b>Endnote</b> kann auf ganze Noten oder eine Nachkommastelle
           gerundet oder ganz ausgeblendet werden. Bei Notenpunkten wird x,5 bei beiden Rundungsregeln aufgerundet.

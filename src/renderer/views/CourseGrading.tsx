@@ -69,7 +69,7 @@ export function GradingRuleFields({
       </Select>
       {value.examRounding !== undefined && (
         <>
-          <label htmlFor={`${idPrefix}-examrounding`}>Rundung neuer Prüfungen</label>
+          <label htmlFor={`${idPrefix}-examrounding`}>Rundung bei Fehlerbewertung</label>
           <span>
             <Select id={`${idPrefix}-examrounding`} value={value.examRounding} onChange={(e) => onChange({ examRounding: e.target.value as RoundingRule })}>
               {ROUNDING_OPTIONS.map((o) => (
@@ -79,7 +79,8 @@ export function GradingRuleFields({
               ))}
             </Select>
             <span className={s.muted} style={{ display: 'block', marginTop: 4 }}>
-              Ø der Prüfung und Note aus Punkten und Fehlern. Bestehende Prüfungen behalten ihre Rundung; jede Prüfung lässt sich einzeln umstellen.
+              Für neue Prüfungen mit Fehlerbewertung: Note aus Punkten und Fehlern und Ø der Prüfung. Bestehende Prüfungen behalten ihre Rundung; sie lässt sich in
+              der Prüfung umstellen, sobald die Fehlerbewertung eingeschaltet ist.
             </span>
           </span>
         </>

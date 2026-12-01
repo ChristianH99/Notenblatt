@@ -123,9 +123,9 @@
   color: var(--c-text);
 }
 .navExamText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Long titles wrap onto a second line instead of being cut off. */
+  overflow-wrap: anywhere;
+  padding: 2px 0;
 }
 .navEmpty {
   padding: 12px;

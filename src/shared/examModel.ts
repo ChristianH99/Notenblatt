@@ -2,6 +2,7 @@
 import { formatErrors } from './grading/errors';
 import { computeMarkStats } from './grading/marks';
 import { computeStats, computeStatsFromResults, type ExamStats, type RowResult } from './grading/stats';
+import { idivRule } from './grading/units';
 import { formatGrade10, formatQp } from './parse/number';
 import type { ExamData, ParticipationStatus } from './types';
 
@@ -51,10 +52,24 @@ export function buildExamModel(data: ExamData): ExamModel {
     const r = base.stats.rows[i] as RowResult;
     rows.push({ status: r.status, grade: r.participant ? grade(r) : null });
   });
+  const parts: RowResult[] = data.students.flatMap((st, i) => (moved.has(st.id) ? [] : [base.stats.rows[i] as RowResult]));
   for (const m of resits) {
-    for (const r of m.stats.rows) rows.push({ status: r.status, grade: r.participant ? grade(r) : null });
+    for (const r of m.stats.rows) {
+      rows.push({ status: r.status, grade: r.participant ? grade(r) : null });
+      parts.push(r);
+    }
   }
-  return { ...base, resits, moved, combined: computeStatsFromResults(data.exam.scheme, rows, data.exam.rounding) };
+  const combined = computeStatsFromResults(data.exam.scheme, rows, data.exam.rounding);
+  if (hasErrorGrading(data)) {
+    // Error grading: the averages of both part grades also cover every sheet.
+    const avg = (vals: (number | null)[]): number | null => {
+      const v = vals.filter((x): x is number => x !== null);
+      return v.length ? idivRule(v.reduce((a, b) => a + b, 0) * 10, v.length, data.exam.rounding, true) : null;
+    };
+    combined.pointsGradeAvgHundredths = avg(parts.map((r) => r.pointsGrade10));
+    combined.errorsGradeAvgHundredths = avg(parts.map((r) => r.errorsGrade10));
+  }
+  return { ...base, resits, moved, combined };
 }
 
 /** The result of a student in a main exam: from the resit they were moved to, else from the exam itself. */

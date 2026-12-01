@@ -316,18 +316,20 @@ export interface NewExamInput {
   rounding?: RoundingRule;
 }
 
-/** A resit of a main exam: own date, structure and settings; kind, number and category are the main exam's. */
+/**
+ * A resit of a main exam: own date, teacher, tasks, maxima and point step. Everything else (kind,
+ * number, category, "points per task", error grading, rounding) is the main exam's.
+ */
 export interface NewResitInput {
   parentExamId: number;
   examDate: string;
   teacher: string;
   stepQp: StepQp;
-  /** Points exams: copy the tasks of the main exam, enter per task (taskCount new tasks) or only the total. */
-  structure: 'copy' | 'tasks' | 'total';
+  /** Exams with points per task: copy the main exam's tasks, or taskCount new tasks. */
+  structure: 'copy' | 'tasks';
   taskCount: number;
+  /** Total-only exams: the maximum of the resit (default: the main exam's). */
   totalMaxQp?: number;
-  errorGrading: boolean;
-  rounding: RoundingRule;
   /** Students moved from the main exam into the resit. */
   studentIds: number[];
 }

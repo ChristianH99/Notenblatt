@@ -10,6 +10,7 @@ import { call } from '../api';
 import { Icon } from '../components/Icon';
 import { Button, Dialog, Menu, type MenuItem } from '../components/ui';
 import { useTouchMode } from '../hooks';
+import { fitWidth } from '../textWidth';
 import { applyLocalErrors, applyLocalScores, applyLocalTotals, examWrite, flash, pushUndo, setActiveSheet, useStore } from '../store';
 import { blockedText, idPrefix, resitMenuItems, rowHasResults } from './resitRows';
 import s from './grid.module.css';
@@ -93,9 +94,14 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
   }, [focus, edit, SUM, ERR, P]);
 
   // ───── geometry ─────
+  // The number column is wider while a row carries a "fehlt" or "NT" tag, so tag and number stay readable.
+  const tagged = students.some((st) => st.status === 'absent' || model.moved.has(st.id));
+  // Name columns as wide as the longest name (never cut off), at least the usual width.
+  const nameW = useMemo(() => fitWidth(students.map((x) => x.lastName), 13, touch ? 140 : 130, 13), [students, touch]);
+  const firstW = useMemo(() => fitWidth(students.map((x) => x.firstName), 13, touch ? 120 : 110, 13), [students, touch]);
   const W = useMemo(
-    () => ({ nr: 44, name: touch ? 140 : 130, first: touch ? 120 : 110, task: touch ? 64 : 58, add: 36, sum: 66, res: np ? 52 : 52, verbal: 104, eq: 52, err: 58, part: 62 }),
-    [touch, np],
+    () => ({ nr: tagged ? 76 : 44, name: nameW, first: firstW, task: touch ? 64 : 58, add: 36, sum: 66, res: np ? 52 : 52, verbal: 104, eq: 52, err: 58, part: 62 }),
+    [touch, np, tagged, nameW, firstW],
   );
   const rightCols = useMemo(() => {
     // Error grading: points grade (pres), error count (err) and error grade (eres) before the exam grade.
@@ -113,7 +119,10 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     }
     return { cols, off, total: right };
   }, [W, np, showEq, errorGrading, totalOnly]);
-  const taskW = totalOnly ? W.sum : W.task;
+  // Each task column fits its label (semibold) next to the "⋯" button.
+  // (touch: the 32-px button stands beside the label instead of over its padding)
+  const taskWs = useMemo(() => tasks.map((t) => (totalOnly ? W.sum : fitWidth([t.label], 13, W.task, touch ? 46 : 30, true))), [tasks, totalOnly, W, touch]);
+  const tasksW = taskWs.reduce((a, b) => a + b, 0);
   const addW = totalOnly ? 0 : W.add;
   const leftW = W.nr + W.name + W.first;
   const stL = (left: number): React.CSSProperties => ({ left });
@@ -708,7 +717,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
           role="columnheader"
           aria-label={r === LABEL_ROW ? `Aufgabe ${t.label}` : `Höchstpunkte ${textAt(r, c)}`}
           className={cx(s.headCell, focused && !editing && s.cell, focused && !editing && s.focused, colActive && (r === LABEL_ROW ? s.headActive : s.thead2Active), extraClass)}
-          style={{ width: taskW }}
+          style={{ width: taskWs[c] }}
           {...common}
         >
           {r === LABEL_ROW && !totalOnly && (
@@ -795,6 +804,10 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
     });
 
   const st = model.stats;
+  /** Grade averages of the exam including its resits (points and task averages are per sheet). */
+  const grades = model.combined;
+  /** A resit has no statistics of its own: they are part of the exam's. */
+  const isResit = exam.exam.parentExamId !== null;
 
   return (
     <div
@@ -812,14 +825,14 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
         aria-label="Punktetabelle"
         aria-rowcount={nR + 4}
         aria-colcount={3 + nT + rightCols.cols.length}
-        style={{ width: leftW + nT * taskW + addW + rightCols.total }}
+        style={{ width: leftW + tasksW + addW + rightCols.total }}
       >
         <colgroup>
           <col style={{ width: W.nr }} />
           <col style={{ width: W.name }} />
           <col style={{ width: W.first }} />
-          {tasks.map((t) => (
-            <col key={t.id} style={{ width: taskW }} />
+          {tasks.map((t, i) => (
+            <col key={t.id} style={{ width: taskWs[i] }} />
           ))}
           {!totalOnly && <col style={{ width: W.add }} />}
           {rightCols.cols.map((c) => (
@@ -865,7 +878,20 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             const partial = rr && rr.sumQp !== null && rr.missingCount > 0;
             const low = rr?.low;
             return (
-              <tr key={stu.id} role="row" className={cx((absent || moved) && s.absent, moved && s.moved, rowActive && s.rowActive)} data-student={stu.id} data-moved={moved || undefined}>
+              <tr
+                key={stu.id}
+                role="row"
+                className={cx((absent || moved) && s.absent, moved && s.moved, rowActive && s.rowActive)}
+                data-student={stu.id}
+                data-moved={moved || undefined}
+                onContextMenu={(e) => {
+                  // Right click anywhere on the row: the same menu as the number (status, resit).
+                  e.preventDefault();
+                  if (edit) return;
+                  const el = document.getElementById(`${P}nr-${r}`);
+                  if (el) setRowMenu({ r, el });
+                }}
+              >
                 <td className={cx(s.stickyL, s.nr)} style={stL(0)} role="rowheader">
                   <button
                     type="button"
@@ -1010,6 +1036,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             );
           })}
         </tbody>
+        {!isResit && (
         <tfoot>
           <tr role="row">
             <th colSpan={3} scope="row" className={cx(s.stickyL, s.lastLeft)} style={stL(0)}>
@@ -1029,9 +1056,9 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
                 style={stR(col.key)}
               >
                 {col.key === 'sum' && st.sumAvgTenths !== null ? formatTenths(st.sumAvgTenths) : ''}
-                {col.key === 'pres' && st.pointsGradeAvgHundredths !== null ? formatHundredths(st.pointsGradeAvgHundredths) : ''}
-                {col.key === 'eres' && st.errorsGradeAvgHundredths !== null ? formatHundredths(st.errorsGradeAvgHundredths) : ''}
-                {col.key === 'res' && st.gradeAvgHundredths !== null ? formatHundredths(st.gradeAvgHundredths) : ''}
+                {col.key === 'pres' && grades.pointsGradeAvgHundredths !== null ? formatHundredths(grades.pointsGradeAvgHundredths) : ''}
+                {col.key === 'eres' && grades.errorsGradeAvgHundredths !== null ? formatHundredths(grades.errorsGradeAvgHundredths) : ''}
+                {col.key === 'res' && grades.gradeAvgHundredths !== null ? formatHundredths(grades.gradeAvgHundredths) : ''}
               </td>
             ))}
           </tr>
@@ -1050,6 +1077,7 @@ export function ScoreGrid({ exam }: { exam: ExamData }): React.JSX.Element {
             ))}
           </tr>
         </tfoot>
+        )}
       </table>
 
       {taskMenu && (

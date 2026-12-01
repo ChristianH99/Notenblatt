@@ -13,6 +13,7 @@ import { ScoreGrid } from '../grid/ScoreGrid';
 import { formatWeight } from '@shared/overview';
 import { examWrite, flash, navigate, openExam, refreshTree, save, setSetting, undoRedo, useStore, type ExportTarget } from '../store';
 import { ROUNDING_OPTIONS } from './CourseGrading';
+import { fitWidth } from '../textWidth';
 import { Chart, KeyFigures, KeyTable, withResits } from './keyTables';
 import e from './exam.module.css';
 
@@ -50,13 +51,15 @@ function MetaText({
     onCommit(t);
     return true;
   });
+  // The field grows with its text so the value is never cut off (combo box: room for the arrow).
+  const w = fitWidth([field.value], 13, width, options ? 44 : 20);
   return (
     <span className={e.metaField}>
       <label htmlFor={id}>{label}</label>
       {options ? (
         <ComboBox
           id={id}
-          width={width}
+          width={w}
           options={options}
           value={field.value}
           onChange={(v) => field.onChange({ target: { value: v } } as React.ChangeEvent<HTMLInputElement>)}
@@ -67,13 +70,16 @@ function MetaText({
           onKeyDown={field.onKeyDown}
         />
       ) : (
-        <TextInput id={id} style={{ width }} {...field} />
+        <TextInput id={id} style={{ width: w }} {...field} />
       )}
     </span>
   );
 }
 
-/** Info bar of a sheet. A resit has its own date, teacher, point step, structure, error grading and rounding. */
+/**
+ * Info bar of a sheet. A resit has only its own date, teacher and point step; everything else is the
+ * main exam's. The rounding is shown only where a grade is rounded: with error grading.
+ */
 function MetaBar({ sheet }: { sheet: ExamData }): React.JSX.Element {
   const ex = sheet.exam;
   const resit = ex.parentExamId !== null;
@@ -115,28 +121,30 @@ function MetaBar({ sheet }: { sheet: ExamData }): React.JSX.Element {
           </Select>
         </span>
       )}
-      {ex.entryMode === 'points' && (
+      {ex.entryMode === 'points' && !resit && (
         <label className={e.checkInline} title="Aus: je Schüler/in wird nur die Gesamtpunktzahl eingetragen">
           <input type="checkbox" id={`${pre}meta-pertask`} checked={ex.perTask} onChange={(ev) => void patch({ perTask: ev.target.checked })} />
           Punkte je Aufgabe
         </label>
       )}
-      {ex.entryMode === 'points' && ex.scheme === 'LIN6' && (
+      {ex.entryMode === 'points' && ex.scheme === 'LIN6' && !resit && (
         <label className={e.checkInline} title="Zusätzlich die Anzahl der Fehler je Schüler/in erfassen; die Note ergibt sich aus Punkten und Fehlern">
           <input type="checkbox" id={`${pre}meta-errors`} checked={ex.errorGrading} onChange={(ev) => void patch({ errorGrading: ev.target.checked })} />
           Fehlerbewertung
         </label>
       )}
-      <span className={e.metaField} title={`Rundung von Ø und Note dieser Prüfung: ${ROUNDING_OPTIONS.find((o) => o.value === ex.rounding)?.label ?? ''}`}>
-        <label htmlFor={`${pre}meta-rounding`}>Rundung</label>
-        <Select id={`${pre}meta-rounding`} value={ex.rounding} onChange={(ev) => void patch({ rounding: ev.target.value as RoundingRule })}>
-          {ROUNDING_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value} title={o.label}>
-              {ROUNDING_SHORT[o.value]}
-            </option>
-          ))}
-        </Select>
-      </span>
+      {!resit && hasErrorGrading(sheet) && (
+        <span className={e.metaField} title={`Rundung der Note aus Punkten und Fehlern und des Durchschnitts: ${ROUNDING_OPTIONS.find((o) => o.value === ex.rounding)?.label ?? ''}`}>
+          <label htmlFor="meta-rounding">Rundung</label>
+          <Select id="meta-rounding" value={ex.rounding} onChange={(ev) => void patch({ rounding: ev.target.value as RoundingRule })}>
+            {ROUNDING_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value} title={o.label}>
+                {ROUNDING_SHORT[o.value]}
+              </option>
+            ))}
+          </Select>
+        </span>
+      )}
       {!resit && (
         <span className={e.metaField}>
           <label htmlFor="meta-cat">Kategorie</label>
@@ -165,9 +173,14 @@ function Toolbar({ sheet }: { sheet: ExamData }): React.JSX.Element {
   const np = sheet.exam.scheme === 'NP15';
   const print = (mode: PrintMode): void => void save(call('output.print', { examId: id, mode }));
   const points = sheet.exam.entryMode === 'points';
+  // A resit has no statistics of its own (they belong to the exam), so no Notenspiegel.
   const more: MenuItem[] = [
-    { label: 'Notenspiegel drucken…', icon: 'print', onSelect: () => print('spiegel') },
-    { label: 'Notenspiegel als PDF…', icon: 'documentPdf', onSelect: () => openExport({ format: 'pdf', examId: id, mode: 'spiegel' }) },
+    ...(resit
+      ? []
+      : [
+          { label: 'Notenspiegel drucken…', icon: 'print' as const, onSelect: () => print('spiegel') },
+          { label: 'Notenspiegel als PDF…', icon: 'documentPdf' as const, onSelect: () => openExport({ format: 'pdf', examId: id, mode: 'spiegel' }) },
+        ]),
     ...(points
       ? [
           { label: 'Schlüssel drucken…', icon: 'table' as const, onSelect: () => print('key') },
@@ -276,18 +289,17 @@ export function openExport(target: ExportTarget): void {
   useStore.setState({ dialog: { kind: 'export', target } });
 }
 
+/** Evaluation of the exam; with resits all figures include their results (a resit has none of its own). */
 function Panel({ sheet }: { sheet: ExamData }): React.JSX.Element {
   const model = useMemo(() => buildExamModel(sheet), [sheet]);
-  const stats = model.stats;
-  const figures = withResits(stats, model.combined);
-  const resit = sheet.exam.parentExamId !== null;
+  const figures = withResits(model.stats, model.combined);
   const moved = model.moved.size;
   return (
-    <aside className={e.panel} aria-label={resit ? `Auswertung ${RESIT_LABEL}` : 'Auswertung'} data-testid={resit ? `panel-${sheet.exam.id}` : 'panel'}>
-      <h2 className={e.panelTitle}>{resit ? `Auswertung ${RESIT_LABEL}` : 'Auswertung'}</h2>
+    <aside className={e.panel} aria-label="Auswertung" data-testid="panel">
+      <h2 className={e.panelTitle}>Auswertung</h2>
       {moved > 0 && (
         <div className={e.panelNote} data-testid="panel-with-resits">
-          Durchschnitt, Verteilung und „mitgeschrieben“ einschließlich {RESIT_LABEL} ({moved === 1 ? '1 Schüler/in' : `${moved} Schüler/innen`}).
+          Alle Werte einschließlich {RESIT_LABEL} ({moved === 1 ? '1 Schüler/in' : `${moved} Schüler/innen`}); der Notenschlüssel gilt für die Punkte der Prüfung.
         </div>
       )}
       {sheet.exam.entryMode === 'points' && (
@@ -295,7 +307,7 @@ function Panel({ sheet }: { sheet: ExamData }): React.JSX.Element {
           <div className={e.panelSub}>
             {sheet.exam.scheme === 'NP15' ? 'Notenschlüssel (Notenpunkte)' : hasErrorGrading(sheet) ? 'Notenschlüssel der Punkte (linear)' : 'Notenschlüssel (linear)'}
           </div>
-          <KeyTable exam={sheet} stats={stats} />
+          <KeyTable exam={sheet} stats={figures} />
         </div>
       )}
       <KeyFigures exam={sheet} stats={figures} />
@@ -340,7 +352,7 @@ function SheetBody({ sheet, stacked }: { sheet: ExamData; stacked: boolean }): R
       ) : (
         <ScoreGrid exam={sheet} />
       )}
-      {!panelHidden && <Panel sheet={sheet} />}
+      {!panelHidden && sheet.exam.parentExamId === null && <Panel sheet={sheet} />}
     </div>
   );
 }

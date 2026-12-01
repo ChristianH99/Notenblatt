@@ -223,14 +223,16 @@ function Grid({ exam, from, to, showFooter }: { exam: ExamData; from: number; to
 function SidePanel({ exam }: { exam: ExamData }): React.JSX.Element {
   const model = useMemo(() => buildExamModel(exam), [exam]);
   const figures = withResits(model.stats, model.combined);
+  const resit = exam.exam.parentExamId !== null;
   return (
     <div className={p.side}>
       <div className={p.sideTitle}>
         {exam.exam.scheme === 'NP15' ? 'Notenpunkte' : hasErrorGrading(exam) ? 'Notenschlüssel der Punkte' : 'Notenschlüssel'}
       </div>
-      {exam.exam.entryMode === 'points' && <KeyTable exam={exam} stats={model.stats} />}
-      <KeyFigures exam={exam} stats={figures} />
-      <Chart exam={exam} stats={figures} width={250} mono />
+      {exam.exam.entryMode === 'points' && <KeyTable exam={exam} stats={figures} counts={!resit} />}
+      {/* A resit has no statistics of its own: they are part of its exam's. */}
+      {!resit && <KeyFigures exam={exam} stats={figures} />}
+      {!resit && <Chart exam={exam} stats={figures} width={250} mono />}
       {model.moved.size > 0 && <div className={p.resitNote}>{resitNote(model.moved.size)}</div>}
     </div>
   );

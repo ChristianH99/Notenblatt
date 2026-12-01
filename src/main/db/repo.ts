@@ -880,26 +880,40 @@ export class Repo {
       if (cur.parentExamId !== null && (patch.kind !== undefined || patch.number !== undefined || patch.categoryId !== undefined)) {
         throw new UserError('Art, Nummer und Kategorie eines Nachschreibtermins sind die der Prüfung. Ändern Sie sie dort.');
       }
+      if (cur.parentExamId !== null && (patch.errorGrading !== undefined || patch.perTask !== undefined || patch.rounding !== undefined)) {
+        throw new UserError('„Punkte je Aufgabe“, Fehlerbewertung und Rundung eines Nachschreibtermins sind die der Prüfung. Ändern Sie sie dort.');
+      }
       if (patch.stepQp !== undefined && patch.stepQp > cur.stepQp) this.assertStepFits(id, patch.stepQp);
       const categoryId = patch.categoryId !== undefined ? this.resolveCategory(cur.courseId, patch.categoryId) : cur.categoryId;
+      // Error grading and "points per task" hold for the exam and all its resits.
+      const sheets = [id, ...(this.db.prepare('SELECT id FROM exam WHERE parent_exam_id = ?').all(id) as { id: number }[]).map((r) => r.id)];
+      const inSheets = `(${sheets.join(',')})`;
       if (patch.errorGrading === true && !cur.errorGrading) {
         if (cur.entryMode !== 'points') throw new UserError('Die Fehlerbewertung gibt es nur bei Prüfungen mit Punkten.');
         if (cur.scheme !== 'LIN6') throw new UserError('Die Fehlerbewertung gibt es nur bei Noten 1–6.');
       }
       if (patch.errorGrading === false && cur.errorGrading) {
-        const n = (this.db.prepare('SELECT COUNT(*) n FROM error_count WHERE exam_id = ?').get(id) as { n: number }).n;
+        const n = (this.db.prepare(`SELECT COUNT(*) n FROM error_count WHERE exam_id IN ${inSheets}`).get() as { n: number }).n;
         if (n > 0) throw new UserError('Es sind bereits Fehler eingetragen. Löschen Sie diese zuerst, um die Fehlerbewertung auszuschalten.');
       }
       if (patch.perTask === false && cur.perTask) {
-        // Back to "total only" works while the exam has a single task and no directly entered sums.
+        // Back to "total only" works while the exam (and each resit) has a single task and no directly entered sums.
         if (cur.entryMode !== 'points') throw new UserError('Nur bei Prüfungen mit Punkten möglich.');
-        if (this.tasks(id).length !== 1) throw new UserError('Nur die Gesamtpunktzahl ist nur bei genau einer Aufgabe möglich. Löschen Sie zuerst die übrigen Aufgaben.');
-        const n = (this.db.prepare('SELECT COUNT(*) n FROM score_total WHERE exam_id = ?').get(id) as { n: number }).n;
+        for (const sid of sheets) {
+          if (this.tasks(sid).length !== 1) {
+            throw new UserError(
+              sid === id
+                ? 'Nur die Gesamtpunktzahl ist nur bei genau einer Aufgabe möglich. Löschen Sie zuerst die übrigen Aufgaben.'
+                : 'Nur die Gesamtpunktzahl ist nur bei genau einer Aufgabe möglich. Löschen Sie zuerst die übrigen Aufgaben im Nachschreibtermin.',
+            );
+          }
+        }
+        const n = (this.db.prepare(`SELECT COUNT(*) n FROM score_total WHERE exam_id IN ${inSheets}`).get() as { n: number }).n;
         if (n > 0) throw new UserError('Es sind Summen direkt eingetragen. Leeren Sie diese zuerst.');
       }
       if (patch.perTask === true && !cur.perTask) {
         // The hidden total becomes an ordinary first task: "Gesamt" makes no sense next to further tasks.
-        this.db.prepare('UPDATE task SET label = ? WHERE exam_id = ? AND label = ?').run('1', id, TOTAL_TASK_LABEL);
+        this.db.prepare(`UPDATE task SET label = ? WHERE exam_id IN ${inSheets} AND label = ?`).run('1', TOTAL_TASK_LABEL);
       }
       const next = { ...cur, ...patch };
       this.db
@@ -920,10 +934,12 @@ export class Repo {
           next.rounding,
           id,
         );
-      // Resits share kind, number and category with their main exam.
+      // Resits share kind, number, category, error grading, "points per task" and rounding with their main exam.
       this.db
-        .prepare(`UPDATE exam SET kind = ?, number = ?, category_id = ?, updated_at = ${NOW_SQL} WHERE parent_exam_id = ?`)
-        .run(next.kind.trim(), next.number.trim(), categoryId, id);
+        .prepare(
+          `UPDATE exam SET kind = ?, number = ?, category_id = ?, error_grading = ?, per_task = ?, rounding = ?, updated_at = ${NOW_SQL} WHERE parent_exam_id = ?`,
+        )
+        .run(next.kind.trim(), next.number.trim(), categoryId, next.errorGrading ? 1 : 0, next.perTask ? 1 : 0, next.rounding, id);
     });
   }
 
@@ -1308,20 +1324,17 @@ export class Repo {
       const main = this.examRow(input.parentExamId);
       if (main.parentExamId !== null) throw new UserError('Ein Nachschreibtermin kann keinen eigenen Nachschreibtermin haben.');
       const scheme = this.getCourse(main.courseId).gradingSystem;
-      const errorGrading = main.entryMode === 'points' && input.errorGrading;
-      if (errorGrading && scheme !== 'LIN6') throw new UserError('Die Fehlerbewertung gibt es nur bei Noten 1–6.');
+      // Error grading, "points per task" and rounding are the main exam's; tasks, maxima and point step are the resit's own.
+      const { errorGrading, perTask, rounding } = main;
       let structure: { label: string; maxQp: number }[] = [];
-      let perTask = true;
       if (main.entryMode === 'points') {
-        if (input.structure === 'total') {
-          const max = input.totalMaxQp ?? 0;
+        if (!perTask) {
+          const max = input.totalMaxQp ?? this.totalMax(main.id);
           if (!Number.isInteger(max) || max <= 0) throw new UserError('Bitte die Höchstpunktzahl eingeben.');
           if (max % input.stepQp !== 0) throw new UserError(`Höchstpunktzahl: nur Schritte von ${formatQp(input.stepQp)} erlaubt`);
           structure = [{ label: TOTAL_TASK_LABEL, maxQp: max }];
-          perTask = false;
         } else if (input.structure === 'copy') {
           structure = this.tasks(main.id).map((t) => ({ label: t.label, maxQp: t.maxQp }));
-          perTask = main.perTask;
           const bad = structure.find((t) => t.maxQp % input.stepQp !== 0);
           if (bad) throw new UserError(`Aufgabe ${bad.label} hat ${formatQp(bad.maxQp)} Punkte und passt nicht zum Punkteschritt ${formatQp(input.stepQp)}.`);
         } else {
@@ -1348,7 +1361,7 @@ export class Repo {
             main.entryMode,
             errorGrading ? 1 : 0,
             perTask ? 1 : 0,
-            input.rounding,
+            rounding,
             main.id,
           ).lastInsertRowid,
       );

@@ -10,7 +10,8 @@ import k from './keyTables.module.css';
 
 const pct = (t: number | null | undefined): string => (t === null || t === undefined ? '' : `${formatPctTenths(t)} %`);
 
-export function KeyTable({ exam, stats }: { exam: ExamData; stats: ExamStats }): React.JSX.Element {
+/** Points key of an exam; `counts`: with the number and share of grades (not for a resit, whose grades count for its exam). */
+export function KeyTable({ exam, stats, counts: withCounts = true }: { exam: ExamData; stats: ExamStats; counts?: boolean }): React.JSX.Element {
   const step = exam.exam.stepQp;
   const max = stats.maxQp;
   if (exam.exam.scheme === 'NP15') {
@@ -22,8 +23,8 @@ export function KeyTable({ exam, stats }: { exam: ExamData; stats: ExamStats }):
             <th className="num">NP</th>
             <th className="num">von</th>
             <th className="num">bis</th>
-            <th className="num">Anzahl</th>
-            <th className="num">%</th>
+            {withCounts && <th className="num">Anzahl</th>}
+            {withCounts && <th className="num">%</th>}
           </tr>
         </thead>
         <tbody>
@@ -36,10 +37,12 @@ export function KeyTable({ exam, stats }: { exam: ExamData; stats: ExamStats }):
                 <td className={`num ${npIsLow(r.np) ? k.low : ''}`}>{r.np}</td>
                 <td className="num">{r.reachable ? formatQp(r.minQp as number) : '–'}</td>
                 <td className="num">{r.reachable ? formatQp(r.maxQp as number) : '–'}</td>
-                <td className="num" data-testid={`count-np-${r.np}`}>
-                  {stats.participants ? stats.counts[r.np] : ''}
-                </td>
-                {first && (
+                {withCounts && (
+                  <td className="num" data-testid={`count-np-${r.np}`}>
+                    {stats.participants ? stats.counts[r.np] : ''}
+                  </td>
+                )}
+                {withCounts && first && (
                   <td className={`num ${k.merged}`} rowSpan={npGroupMembers(group).length} data-testid={`pct-group-${group}`}>
                     {pct(stats.groupPctTenths[group - 1])}
                   </td>
@@ -53,7 +56,7 @@ export function KeyTable({ exam, stats }: { exam: ExamData; stats: ExamStats }):
   }
   const rows = max > 0 ? linKey(max, step) : [];
   // With error grading the key covers the points part only; the counts belong to the exam grade (chart).
-  const counts = !hasErrorGrading(exam);
+  const counts = withCounts && !hasErrorGrading(exam);
   return (
     <table className={k.key} aria-label="Notenschlüssel" data-testid="key-table">
       <thead>
@@ -144,10 +147,14 @@ export function withResits(sheet: ExamStats, combined: ExamStats): ExamStats {
     listed: combined.listed,
     absent: combined.absent,
     gradeAvgHundredths: combined.gradeAvgHundredths,
+    pointsGradeAvgHundredths: combined.pointsGradeAvgHundredths ?? sheet.pointsGradeAvgHundredths,
+    errorsGradeAvgHundredths: combined.errorsGradeAvgHundredths ?? sheet.errorsGradeAvgHundredths,
     counts: combined.counts,
     groupCounts: combined.groupCounts,
     groupPctTenths: combined.groupPctTenths,
     lowPctTenths: combined.lowPctTenths,
+    // Points cannot be averaged across sheets with different maxima.
+    sumAvgTenths: null,
   };
 }
 
