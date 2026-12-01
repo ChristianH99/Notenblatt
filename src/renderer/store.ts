@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ClassTreeItem, ErrorChange, ExamData, MarkChange, ScoreChange, Settings, StartupInfo, TaskSnapshot, TotalChange } from '@shared/types';
+import type { ClassTreeItem, ErrorChange, ExamData, MarkChange, PrintMode, ScoreChange, Settings, StartupInfo, TaskSnapshot, TotalChange } from '@shared/types';
 import type { SettingKey } from '@shared/api';
 import type { UpdateOffer } from '@shared/update';
 import type { GradingRules } from './views/CourseGrading';
@@ -14,7 +14,14 @@ export type Route =
   | { view: 'exam'; examId: number }
   | { view: 'settings' }
   | { view: 'help' }
-  | { view: 'retention' };
+  | { view: 'retention' }
+  | { view: 'trash' };
+
+/** What the export dialog (with or without password) saves. */
+export type ExportTarget =
+  | { format: 'pdf'; examId: number; mode: PrintMode }
+  | { format: 'xlsx'; examId: number }
+  | { format: 'overviewXlsx'; courseId: number };
 
 export type DialogState =
   | { kind: 'newClass' }
@@ -27,6 +34,10 @@ export type DialogState =
   | { kind: 'deleteClass'; classId: number }
   | { kind: 'deleteCourse'; courseId: number }
   | { kind: 'deleteExam'; examId: number }
+  | { kind: 'newResit'; examId: number; studentIds: number[] }
+  | { kind: 'export'; target: ExportTarget }
+  | { kind: 'emptyTrash' }
+  | { kind: 'eraseTrash'; id: number; title: string }
   | { kind: 'deleteStudents'; ids: number[] }
   | { kind: 'fullKey'; examId: number }
   | { kind: 'storageLocation' }
@@ -62,7 +73,12 @@ interface State {
   route: Route;
   /** Page to return to when the open settings or help page is closed via its header button. */
   returnTo: Route | null;
+  /** The open exam page: the main exam with its resits. */
   exam: ExamData | null;
+  /** Sheet (main exam or resit) that last had the focus: Ctrl+Z / Ctrl+Y act on it. */
+  activeSheet: number | null;
+  /** Number of items in the recycle bin (shown in the navigation). */
+  trashCount: number;
   save: { state: 'idle' | 'saved' | 'error'; error: string };
   flash: Flash | null;
   dialog: DialogState | null;
@@ -91,10 +107,12 @@ const DEFAULT_SETTINGS: Settings = {
     { name: 'Mündlich', weightC: 100, defaultMode: 'grade' },
   ],
   defaultRounding: 'truncate',
+  defaultExamRounding: 'truncate',
   defaultShowFinal: true,
   defaultRoundingDigits: 1,
   defaultPointsWeightC: 100,
   defaultErrorsWeightC: 100,
+  trashRetention: '1y',
 };
 
 export const useStore = create<State>(() => ({
@@ -105,6 +123,8 @@ export const useStore = create<State>(() => ({
   route: { view: 'home' },
   returnTo: null,
   exam: null,
+  activeSheet: null,
+  trashCount: 0,
   save: { state: 'idle', error: '' },
   flash: null,
   dialog: null,
@@ -177,6 +197,27 @@ export async function saveOk(p: Promise<unknown>): Promise<boolean> {
 export async function refreshTree(): Promise<void> {
   const tree = await call('classes.tree');
   set({ tree });
+  await refreshTrash();
+}
+
+/** Re-reads the number of items in the recycle bin. */
+export async function refreshTrash(): Promise<void> {
+  try {
+    set({ trashCount: (await call('trash.list')).length });
+  } catch {
+    // no open database (start gate)
+  }
+}
+
+let purgeTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Erases what has been in the bin longer than the retention period: on start, then every hour. */
+async function purgeTrash(): Promise<void> {
+  try {
+    if ((await call('trash.purge')) > 0) await refreshTrash();
+  } catch {
+    // locked or unavailable database: retried by the next run
+  }
 }
 
 export async function init(): Promise<void> {
@@ -186,8 +227,10 @@ export async function init(): Promise<void> {
     set({ startup, ready: true });
     return;
   }
-  const [settings, tree] = await Promise.all([call('settings.get'), call('classes.tree')]);
-  set({ startup, settings, tree, ready: true });
+  await purgeTrash();
+  purgeTimer ??= setInterval(() => void purgeTrash(), 60 * 60 * 1000);
+  const [settings, tree, trash] = await Promise.all([call('settings.get'), call('classes.tree'), call('trash.list')]);
+  set({ startup, settings, tree, trashCount: trash.length, ready: true });
   if (startup.corrupt) set({ dialog: { kind: 'corrupt', renamedTo: startup.corrupt.renamedTo } });
   else if (startup.onboarding) set({ dialog: { kind: 'onboarding' } });
   void checkForUpdateOnStart();
@@ -223,6 +266,7 @@ export async function setSetting(key: SettingKey, value: string | null): Promise
 export async function setTemplateRules(p: Partial<GradingRules>): Promise<void> {
   if (p.gradingSystem !== undefined) await setSetting('defaultGradingSystem', p.gradingSystem);
   if (p.rounding !== undefined) await setSetting('defaultRounding', p.rounding);
+  if (p.examRounding !== undefined) await setSetting('defaultExamRounding', p.examRounding);
   if (p.showFinal !== undefined) await setSetting('defaultShowFinal', p.showFinal ? '1' : '0');
   if (p.finalDigits !== undefined) await setSetting('defaultRoundingDigits', String(p.finalDigits));
   if (p.pointsWeightC !== undefined) await setSetting('defaultPointsWeightC', String(p.pointsWeightC));
@@ -234,6 +278,7 @@ export function templateRules(st: Settings): GradingRules {
   return {
     gradingSystem: st.defaultGradingSystem,
     rounding: st.defaultRounding,
+    examRounding: st.defaultExamRounding,
     showFinal: st.defaultShowFinal,
     finalDigits: st.defaultRoundingDigits,
     pointsWeightC: st.defaultPointsWeightC,
@@ -243,7 +288,26 @@ export function templateRules(st: Settings): GradingRules {
 
 export function navigate(route: Route): void {
   set({ route });
-  if (route.view !== 'exam') set({ exam: null });
+  if (route.view !== 'exam') set({ exam: null, activeSheet: null });
+}
+
+export function setActiveSheet(examId: number): void {
+  if (get().activeSheet !== examId) set({ activeSheet: examId });
+}
+
+/** The sheet of the open page with this id: the main exam or one of its resits. */
+export function sheetOf(page: ExamData | null, examId: number): ExamData | null {
+  if (!page) return null;
+  if (page.exam.id === examId) return page;
+  return page.resits.find((r) => r.exam.id === examId) ?? null;
+}
+
+/** Applies a local change to one sheet of the open page. */
+function patchSheet(examId: number, fn: (d: ExamData) => ExamData): void {
+  const page = get().exam;
+  if (!page) return;
+  if (page.exam.id === examId) set({ exam: fn(page) });
+  else if (page.resits.some((r) => r.exam.id === examId)) set({ exam: { ...page, resits: page.resits.map((r) => (r.exam.id === examId ? fn(r) : r)) } });
 }
 
 /**
@@ -277,7 +341,9 @@ export async function openExam(examId: number, opts: { remember?: boolean } = {}
     if (get().settings.lastExamId === examId) await setSetting('lastExamId', null);
     return false;
   }
-  set({ exam: data, route: { view: 'exam', examId } });
+  // A resit is shown on the page of its main exam.
+  if (data.exam.parentExamId !== null) return openExam(data.exam.parentExamId, opts);
+  set({ exam: data, route: { view: 'exam', examId }, activeSheet: get().exam?.exam.id === examId ? get().activeSheet : examId });
   if (opts.remember !== false && get().settings.lastExamId !== examId) {
     const settings = await call('settings.set', { key: 'lastExamId', value: String(examId) });
     set({ settings });
@@ -285,46 +351,47 @@ export async function openExam(examId: number, opts: { remember?: boolean } = {}
   return true;
 }
 
+/** Shows fresh page data (a main exam with its resits) if that page is open. */
 export function setExam(data: ExamData | undefined): void {
   if (!data) return;
   if (get().exam && get().exam?.exam.id !== data.exam.id) return;
   set({ exam: data });
 }
 
-/** Applies a local (optimistic) mark change to the open exam. */
-export function applyLocalMarks(changes: MarkChange[]): void {
-  const exam = get().exam;
-  if (!exam) return;
-  const m = new Map(exam.marks.map((x) => [x.studentId, x]));
-  for (const c of changes) {
-    if (c.value === null) m.delete(c.studentId);
-    else m.set(c.studentId, { studentId: c.studentId, value: c.value });
-  }
-  set({ exam: { ...exam, marks: [...m.values()] } });
+/** Applies a local (optimistic) mark change to a sheet of the open page. */
+export function applyLocalMarks(changes: MarkChange[], examId: number): void {
+  patchSheet(examId, (exam) => {
+    const m = new Map(exam.marks.map((x) => [x.studentId, x]));
+    for (const c of changes) {
+      if (c.value === null) m.delete(c.studentId);
+      else m.set(c.studentId, { studentId: c.studentId, value: c.value });
+    }
+    return { ...exam, marks: [...m.values()] };
+  });
 }
 
-/** Applies a local (optimistic) change of directly entered sums to the open exam. */
-export function applyLocalTotals(changes: TotalChange[]): void {
-  const exam = get().exam;
-  if (!exam) return;
-  const m = new Map(exam.totals.map((x) => [x.studentId, x]));
-  for (const c of changes) {
-    if (c.qp === null) m.delete(c.studentId);
-    else m.set(c.studentId, { studentId: c.studentId, qp: c.qp });
-  }
-  set({ exam: { ...exam, totals: [...m.values()] } });
+/** Applies a local (optimistic) change of directly entered sums to a sheet of the open page. */
+export function applyLocalTotals(changes: TotalChange[], examId: number): void {
+  patchSheet(examId, (exam) => {
+    const m = new Map(exam.totals.map((x) => [x.studentId, x]));
+    for (const c of changes) {
+      if (c.qp === null) m.delete(c.studentId);
+      else m.set(c.studentId, { studentId: c.studentId, qp: c.qp });
+    }
+    return { ...exam, totals: [...m.values()] };
+  });
 }
 
-/** Applies a local (optimistic) change of error counts to the open exam. */
-export function applyLocalErrors(changes: ErrorChange[]): void {
-  const exam = get().exam;
-  if (!exam) return;
-  const m = new Map(exam.errors.map((x) => [x.studentId, x]));
-  for (const c of changes) {
-    if (c.halfErrors === null) m.delete(c.studentId);
-    else m.set(c.studentId, { studentId: c.studentId, halfErrors: c.halfErrors });
-  }
-  set({ exam: { ...exam, errors: [...m.values()] } });
+/** Applies a local (optimistic) change of error counts to a sheet of the open page. */
+export function applyLocalErrors(changes: ErrorChange[], examId: number): void {
+  patchSheet(examId, (exam) => {
+    const m = new Map(exam.errors.map((x) => [x.studentId, x]));
+    for (const c of changes) {
+      if (c.halfErrors === null) m.delete(c.studentId);
+      else m.set(c.studentId, { studentId: c.studentId, halfErrors: c.halfErrors });
+    }
+    return { ...exam, errors: [...m.values()] };
+  });
 }
 
 let pendingWrites = 0;
@@ -352,17 +419,17 @@ export async function examWrite(p: Promise<ExamData>): Promise<ExamData | undefi
   return data;
 }
 
-/** Applies a local (optimistic) score change to the open exam. */
-export function applyLocalScores(changes: ScoreChange[]): void {
-  const exam = get().exam;
-  if (!exam) return;
+/** Applies a local (optimistic) score change to a sheet of the open page. */
+export function applyLocalScores(changes: ScoreChange[], examId: number): void {
   const key = (t: number, s: number): string => `${t}:${s}`;
-  const m = new Map(exam.scores.map((x) => [key(x.taskId, x.studentId), x]));
-  for (const c of changes) {
-    if (c.qp === null) m.delete(key(c.taskId, c.studentId));
-    else m.set(key(c.taskId, c.studentId), { taskId: c.taskId, studentId: c.studentId, qp: c.qp });
-  }
-  set({ exam: { ...exam, scores: [...m.values()] } });
+  patchSheet(examId, (exam) => {
+    const m = new Map(exam.scores.map((x) => [key(x.taskId, x.studentId), x]));
+    for (const c of changes) {
+      if (c.qp === null) m.delete(key(c.taskId, c.studentId));
+      else m.set(key(c.taskId, c.studentId), { taskId: c.taskId, studentId: c.studentId, qp: c.qp });
+    }
+    return { ...exam, scores: [...m.values()] };
+  });
 }
 
 // ───────────── undo / redo ─────────────
@@ -423,16 +490,20 @@ async function applyEntry(examId: number, e: UndoEntry, dir: 'undo' | 'redo'): P
 
 let undoBusy: Promise<void> = Promise.resolve();
 
-/** Undo/redo are serialised so rapid Ctrl+Z presses apply one entry each. */
-export function undoRedo(dir: 'undo' | 'redo'): Promise<void> {
-  undoBusy = undoBusy.then(() => undoRedoNow(dir)).catch(() => undefined);
+/**
+ * Undo/redo are serialised so rapid Ctrl+Z presses apply one entry each. They act on the given
+ * sheet, else on the sheet that last had the focus (main exam or resit).
+ */
+export function undoRedo(dir: 'undo' | 'redo', sheetId?: number): Promise<void> {
+  undoBusy = undoBusy.then(() => undoRedoNow(dir, sheetId)).catch(() => undefined);
   return undoBusy;
 }
 
-async function undoRedoNow(dir: 'undo' | 'redo'): Promise<void> {
-  const exam = get().exam;
-  if (!exam) return;
-  const examId = exam.exam.id;
+async function undoRedoNow(dir: 'undo' | 'redo', sheetId?: number): Promise<void> {
+  const page = get().exam;
+  if (!page) return;
+  const wanted = sheetId ?? get().activeSheet ?? page.exam.id;
+  const examId = sheetOf(page, wanted) ? wanted : page.exam.id;
   const from = dir === 'undo' ? get().undo : get().redo;
   const stack = from[examId] ?? [];
   const entry = stack[stack.length - 1];
@@ -441,16 +512,16 @@ async function undoRedoNow(dir: 'undo' | 'redo'): Promise<void> {
     return;
   }
   if (entry.kind === 'cells') {
-    applyLocalScores(entry.changes.map((c) => ({ taskId: c.taskId, studentId: c.studentId, qp: dir === 'undo' ? c.before : c.after })));
+    applyLocalScores(entry.changes.map((c) => ({ taskId: c.taskId, studentId: c.studentId, qp: dir === 'undo' ? c.before : c.after })), examId);
   }
   if (entry.kind === 'totals') {
-    applyLocalTotals(entry.changes.map((c) => ({ studentId: c.studentId, qp: dir === 'undo' ? c.before : c.after })));
+    applyLocalTotals(entry.changes.map((c) => ({ studentId: c.studentId, qp: dir === 'undo' ? c.before : c.after })), examId);
   }
   if (entry.kind === 'errors') {
-    applyLocalErrors(entry.changes.map((c) => ({ studentId: c.studentId, halfErrors: dir === 'undo' ? c.before : c.after })));
+    applyLocalErrors(entry.changes.map((c) => ({ studentId: c.studentId, halfErrors: dir === 'undo' ? c.before : c.after })), examId);
   }
   if (entry.kind === 'marks') {
-    applyLocalMarks(entry.changes.map((c) => ({ studentId: c.studentId, value: dir === 'undo' ? c.before : c.after })));
+    applyLocalMarks(entry.changes.map((c) => ({ studentId: c.studentId, value: dir === 'undo' ? c.before : c.after })), examId);
   }
   const data = await examWrite(applyEntry(examId, entry, dir));
   if (!data) return;
@@ -479,6 +550,8 @@ export function hardReload(): void {
     route: { view: 'home' },
     returnTo: null,
     exam: null,
+    activeSheet: null,
+    trashCount: 0,
     save: { state: 'idle', error: '' },
     flash: null,
     dialog: null,

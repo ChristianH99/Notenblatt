@@ -19,6 +19,9 @@ const weightC = z.number().int().min(1).max(10000);
 const rounding = z.enum(['half_up', 'half_favor', 'truncate']);
 const dir = z.string().min(1).max(1000);
 const version = z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/);
+/** Password of an exported PDF or Excel file (same minimum as a backup), or null for none. */
+const exportPassword = z.string().min(8).max(1024).nullable();
+const studentIds = z.array(id).max(1000);
 
 /** Settings value for 'categoryTemplate' (JSON string). */
 export const CATEGORY_TEMPLATE = z
@@ -51,10 +54,12 @@ export const SCHEMAS: Record<ApiMethod, z.ZodType> = {
         'defaultGradingSystem',
         'categoryTemplate',
         'defaultRounding',
+        'defaultExamRounding',
         'defaultShowFinal',
         'defaultRoundingDigits',
         'defaultPointsWeightC',
         'defaultErrorsWeightC',
+        'trashRetention',
       ]),
       value: z.string().max(5000).nullable(),
     })
@@ -106,6 +111,7 @@ export const SCHEMAS: Record<ApiMethod, z.ZodType> = {
     })
     .strict(),
   'output.overviewCsv': z.object({ courseId: id }).strict(),
+  'output.overviewXlsx': z.object({ courseId: id, password: exportPassword }).strict(),
   'storage.info': none,
   'storage.chooseDir': none,
   'storage.relocate': z.object({ dir: dir.nullable(), overwrite: z.boolean() }).strict(),
@@ -139,6 +145,7 @@ export const SCHEMAS: Record<ApiMethod, z.ZodType> = {
       errorGrading: z.boolean(),
       perTask: z.boolean().optional(),
       totalMaxQp: qp.optional(),
+      rounding: rounding.optional(),
     })
     .strict(),
   'exams.update': z
@@ -155,6 +162,7 @@ export const SCHEMAS: Record<ApiMethod, z.ZodType> = {
           categoryId: id.nullable().optional(),
           errorGrading: z.boolean().optional(),
           perTask: z.boolean().optional(),
+          rounding: rounding.optional(),
         })
         .strict(),
     })
@@ -162,6 +170,27 @@ export const SCHEMAS: Record<ApiMethod, z.ZodType> = {
   'exams.duplicate': z.object({ id }).strict(),
   'exams.delete': z.object({ id }).strict(),
   'exams.all': none,
+  'exams.createResit': z
+    .object({
+      parentExamId: id,
+      examDate: isoDate,
+      teacher: text(100),
+      stepQp: step,
+      structure: z.enum(['copy', 'tasks', 'total']),
+      taskCount: z.number().int().min(0).max(200),
+      totalMaxQp: qp.optional(),
+      errorGrading: z.boolean(),
+      rounding,
+      studentIds,
+    })
+    .strict(),
+  'exams.moveToResit': z.object({ resitId: id, studentIds: studentIds.min(1) }).strict(),
+  'exams.moveBack': z.object({ resitId: id, studentIds: studentIds.min(1) }).strict(),
+  'trash.list': none,
+  'trash.restore': z.object({ id }).strict(),
+  'trash.erase': z.object({ id }).strict(),
+  'trash.empty': none,
+  'trash.purge': none,
   'tasks.add': z.object({ examId: id, position: z.number().int().min(0).max(1000) }).strict(),
   'tasks.update': z.object({ id, label: text(20).optional(), maxQp: qp.optional() }).strict(),
   'tasks.move': z.object({ id, position: z.number().int().min(0).max(1000) }).strict(),
@@ -184,8 +213,9 @@ export const SCHEMAS: Record<ApiMethod, z.ZodType> = {
     .strict(),
   'participation.set': z.object({ examId: id, studentId: id, status: z.enum(['present', 'absent']) }).strict(),
   'output.print': z.object({ examId: id, mode }).strict(),
-  'output.pdf': z.object({ examId: id, mode }).strict(),
+  'output.pdf': z.object({ examId: id, mode, password: exportPassword }).strict(),
   'output.csv': z.object({ examId: id }).strict(),
+  'output.xlsx': z.object({ examId: id, password: exportPassword }).strict(),
   'print.ready': none,
   'backup.export': z.object({ password }).strict(),
   'backup.pick': none,

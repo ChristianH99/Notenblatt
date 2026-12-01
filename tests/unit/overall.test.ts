@@ -191,11 +191,12 @@ const students = [
 ];
 const baseExam = (over: Partial<Exam>): Exam => ({
   id: 1, courseId: 7, classId: 1, kind: 'Ex', number: '', subject: 'Mathe', examDate: '2025-10-01', teacher: '', scheme: 'NP15', stepQp: 2, notes: '',
-  categoryId: 1, entryMode: 'points', errorGrading: false, perTask: true, ...over,
+  categoryId: 1, entryMode: 'points', errorGrading: false, perTask: true, rounding: 'half_up', parentExamId: null, ...over,
 });
 const es = (over: Partial<ExamData> & { exam: Exam }): ExamData => ({
   schoolClass: cls,
   course,
+  resits: [],
   tasks: [],
   students: [
     { ...students[1]!, nr: 1, status: 'present' },

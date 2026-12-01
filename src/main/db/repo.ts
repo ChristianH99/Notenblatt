@@ -7,7 +7,11 @@ import { examTitle } from '@shared/labels';
 import { isValidMark } from '@shared/grading/marks';
 import { MAX_HALF_ERRORS } from '@shared/grading/errors';
 import { DEFAULT_CATEGORY_TEMPLATE } from './schema';
+import { captureRows, expiresAt, payloadEntries, restoreRows, type Row, type TrashPayload, type TrashTable } from './trash';
 import type {
+  NewResitInput,
+  TrashItem,
+  TrashKind,
   BackupCounts,
   RoundingDigits,
   RoundingRule,
@@ -92,6 +96,8 @@ interface ExamRow {
   entry_mode: EntryMode;
   error_grading: number;
   per_task: number;
+  rounding: RoundingRule;
+  parent_exam_id: number | null;
 }
 interface CategoryRow {
   id: number;
@@ -151,6 +157,8 @@ const toExam = (r: ExamRow): Exam => ({
   entryMode: r.entry_mode,
   errorGrading: r.error_grading === 1,
   perTask: r.per_task !== 0,
+  rounding: r.rounding,
+  parentExamId: r.parent_exam_id,
 });
 const toCategory = (r: CategoryRow): GradeCategory => ({
   id: r.id,
@@ -160,6 +168,18 @@ const toCategory = (r: CategoryRow): GradeCategory => ({
   defaultMode: r.default_mode,
   position: r.position,
 });
+
+const studentName = (st: { last_name?: string; first_name?: string; lastName?: string; firstName?: string }): string => {
+  const last = st.last_name ?? st.lastName ?? '';
+  const first = st.first_name ?? st.firstName ?? '';
+  return first ? `${last}, ${first}` : last;
+};
+
+/** Last names of the students in a recycle-bin payload (to scrub them from the clipboard). */
+function namesIn(payload: string): string[] {
+  const p = JSON.parse(payload) as TrashPayload;
+  return (p.rows.student ?? []).map((r) => String(r.last_name));
+}
 
 /** Label of the single task of a total-only exam. */
 export const TOTAL_TASK_LABEL = 'Gesamt';
@@ -199,11 +219,16 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultGradingSystem: 'LIN6',
   categoryTemplate: DEFAULT_CATEGORY_TEMPLATE.map((t) => ({ ...t })),
   defaultRounding: 'truncate',
+  defaultExamRounding: 'truncate',
   defaultShowFinal: true,
   defaultRoundingDigits: 1,
   defaultPointsWeightC: 100,
   defaultErrorsWeightC: 100,
+  trashRetention: '1y',
 };
+
+export const ROUNDING_RULES = ['half_up', 'half_favor', 'truncate'] as const;
+export const TRASH_RETENTIONS = ['1d', '1w', '1m', '6m', '1y', '2y', 'forever'] as const;
 
 /** Weight setting in hundredths (1 … 10000), else the default. */
 function weightSetting(v: string | undefined, def: number): number {
@@ -256,12 +281,15 @@ export class Repo {
       lastExamId: Number.isInteger(last) && last > 0 ? last : null,
       defaultGradingSystem: pick('defaultGradingSystem', ['NP15', 'LIN6'] as const, 'LIN6'),
       categoryTemplate: parseCategoryTemplate(m.get('categoryTemplate')),
-      defaultRounding: pick('defaultRounding', ['half_up', 'half_favor', 'truncate'] as const, 'truncate'),
+      defaultRounding: pick('defaultRounding', ROUNDING_RULES, 'truncate'),
+      // Until it is set, new exams round like the courses did before (one rule for everything).
+      defaultExamRounding: pick('defaultExamRounding', ROUNDING_RULES, pick('defaultRounding', ROUNDING_RULES, 'truncate')),
       // Before schema version 5 "no final mark" was the rounding value 'none'.
       defaultShowFinal: m.has('defaultShowFinal') ? m.get('defaultShowFinal') === '1' : m.get('defaultRounding') !== 'none',
       defaultRoundingDigits: m.get('defaultRoundingDigits') === '0' ? 0 : 1,
       defaultPointsWeightC: weightSetting(m.get('defaultPointsWeightC'), 100),
       defaultErrorsWeightC: weightSetting(m.get('defaultErrorsWeightC'), 100),
+      trashRetention: pick('trashRetention', TRASH_RETENTIONS, '1y'),
     };
   }
 
@@ -283,7 +311,8 @@ export class Repo {
     const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
     const courses = (this.db.prepare('SELECT * FROM course').all() as CourseRow[]).map(toCourse).sort((a, b) => collator.compare(a.subject, b.subject) || a.id - b.id);
     const members = this.db.prepare('SELECT course_id, student_id FROM course_student').all() as { course_id: number; student_id: number }[];
-    const exams = (this.db.prepare(`${EXAM_SELECT} ORDER BY e.exam_date DESC, e.id DESC`).all() as ExamRow[]).map(toExam);
+    // Resits are shown on the page of their main exam, not in the lists.
+    const exams = (this.db.prepare(`${EXAM_SELECT} WHERE e.parent_exam_id IS NULL ORDER BY e.exam_date DESC, e.id DESC`).all() as ExamRow[]).map(toExam);
     const categories = (this.db.prepare('SELECT * FROM grade_category ORDER BY position, id').all() as CategoryRow[]).map(toCategory);
     const courseItems = courses.map(
       (k): CourseTreeItem => ({
@@ -377,9 +406,11 @@ export class Repo {
     };
   }
 
+  /** Moves the class with its students, subjects and exams into the recycle bin. */
   deleteClass(id: number): void {
     this.tx(() => {
-      this.getClass(id);
+      const c = this.getClass(id);
+      this.toTrash('class', id, c.name, c.schoolYear ? `Schuljahr ${c.schoolYear}` : '');
       this.db.prepare('DELETE FROM school_class WHERE id = ?').run(id);
     });
   }
@@ -470,10 +501,12 @@ export class Repo {
     };
   }
 
-  /** Deletes the course with its exams and results; the students stay in the class. */
+  /** Moves the course with its exams and results into the recycle bin; the students stay in the class. */
   deleteCourse(id: number): void {
     this.tx(() => {
-      this.getCourse(id);
+      const k = this.getCourse(id);
+      const cls = this.getClass(k.classId);
+      this.toTrash('course', id, k.subject, `${cls.name} · ${cls.schoolYear}`);
       this.db.prepare('DELETE FROM course WHERE id = ?').run(id);
     });
   }
@@ -489,7 +522,9 @@ export class Repo {
       if (!st || st.class_id !== k.classId) throw new UserError('Schüler/in gehört nicht zu dieser Klasse.');
       if (member) {
         this.db.prepare('INSERT OR IGNORE INTO course_student(course_id, student_id) VALUES (?, ?)').run(id, studentId);
-        this.db.prepare("INSERT OR IGNORE INTO participation(exam_id, student_id, status) SELECT id, ?, 'present' FROM exam WHERE course_id = ?").run(studentId, id);
+        this.db
+          .prepare("INSERT OR IGNORE INTO participation(exam_id, student_id, status) SELECT id, ?, 'present' FROM exam WHERE course_id = ? AND parent_exam_id IS NULL")
+          .run(studentId, id);
         return;
       }
       const used = this.db
@@ -656,7 +691,7 @@ export class Repo {
       // New students take part in every course of the class; they can be taken out per course.
       const member = this.db.prepare('INSERT INTO course_student(course_id, student_id) SELECT id, ? FROM course WHERE class_id = ?');
       const part = this.db.prepare(
-        "INSERT INTO participation(exam_id, student_id, status) SELECT e.id, ?, 'present' FROM exam e JOIN course c ON c.id = e.course_id WHERE c.class_id = ?",
+        "INSERT INTO participation(exam_id, student_id, status) SELECT e.id, ?, 'present' FROM exam e JOIN course c ON c.id = e.course_id WHERE c.class_id = ? AND e.parent_exam_id IS NULL",
       );
       const ids: number[] = [];
       for (const n of names) {
@@ -696,10 +731,17 @@ export class Repo {
     return { students, scores: r.n, exams: r.m };
   }
 
+  /** Moves the students (each one a separate entry, with all their results) into the recycle bin. */
   deleteStudents(ids: number[]): void {
     this.tx(() => {
       const del = this.db.prepare('DELETE FROM student WHERE id = ?');
-      for (const id of ids) del.run(id);
+      for (const id of ids) {
+        const st = this.db.prepare('SELECT * FROM student WHERE id = ?').get(id) as StudentRow | undefined;
+        if (!st) continue;
+        const cls = this.getClass(st.class_id);
+        this.toTrash('student', id, st.first_name ? `${st.last_name}, ${st.first_name}` : st.last_name, `${cls.name} · ${cls.schoolYear}`);
+        del.run(id);
+      }
     });
   }
 
@@ -731,6 +773,10 @@ export class Repo {
 
   getExamData(examId: number): ExamData {
     const exam = this.examRow(examId);
+    const resitIds =
+      exam.parentExamId === null
+        ? (this.db.prepare('SELECT id FROM exam WHERE parent_exam_id = ? ORDER BY exam_date, id').all(examId) as { id: number }[]).map((r) => r.id)
+        : [];
     const scores = this.db
       .prepare('SELECT s.task_id taskId, s.student_id studentId, s.points_qp qp FROM score s JOIN task t ON t.id = s.task_id WHERE t.exam_id = ?')
       .all(examId) as ExamData['scores'];
@@ -747,13 +793,14 @@ export class Repo {
       marks,
       totals,
       errors,
+      resits: resitIds.map((id) => this.getExamData(id)),
     };
   }
 
-  /** All data for the grade overview of one course. */
+  /** All data for the grade overview of one course (main exams, each with its resits). */
   overview(courseId: number): OverviewData {
     const course = this.getCourse(courseId);
-    const ids = (this.db.prepare('SELECT id FROM exam WHERE course_id = ?').all(courseId) as { id: number }[]).map((r) => r.id);
+    const ids = (this.db.prepare('SELECT id FROM exam WHERE course_id = ? AND parent_exam_id IS NULL').all(courseId) as { id: number }[]).map((r) => r.id);
     return {
       schoolClass: this.getClass(course.classId),
       course,
@@ -774,6 +821,7 @@ export class Repo {
     return this.tx(() => {
       const scheme = this.getCourse(input.courseId).gradingSystem;
       if (!input.kind.trim()) throw new UserError('Bitte die Art der Prüfung angeben.');
+      const rounding = input.rounding ?? this.getSettings().defaultExamRounding;
       const errorGrading = input.entryMode === 'points' && input.errorGrading;
       if (errorGrading && scheme !== 'LIN6') throw new UserError('Die Fehlerbewertung gibt es nur bei Noten 1–6.');
       const categoryId = this.resolveCategory(input.courseId, input.categoryId);
@@ -800,7 +848,7 @@ export class Repo {
       const id = Number(
         this.db
           .prepare(
-            'INSERT INTO exam(course_id, kind, number, exam_date, teacher, scheme, step_qp, category_id, entry_mode, error_grading, per_task) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO exam(course_id, kind, number, exam_date, teacher, scheme, step_qp, category_id, entry_mode, error_grading, per_task, rounding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .run(
             input.courseId,
@@ -814,6 +862,7 @@ export class Repo {
             input.entryMode,
             errorGrading ? 1 : 0,
             input.entryMode === 'points' && input.perTask === false ? 0 : 1,
+            rounding,
           )
           .lastInsertRowid,
       );
@@ -828,6 +877,9 @@ export class Repo {
     this.tx(() => {
       const cur = this.examRow(id);
       if (patch.kind !== undefined && !patch.kind.trim()) throw new UserError('Die Art darf nicht leer sein.');
+      if (cur.parentExamId !== null && (patch.kind !== undefined || patch.number !== undefined || patch.categoryId !== undefined)) {
+        throw new UserError('Art, Nummer und Kategorie eines Nachschreibtermins sind die der Prüfung. Ändern Sie sie dort.');
+      }
       if (patch.stepQp !== undefined && patch.stepQp > cur.stepQp) this.assertStepFits(id, patch.stepQp);
       const categoryId = patch.categoryId !== undefined ? this.resolveCategory(cur.courseId, patch.categoryId) : cur.categoryId;
       if (patch.errorGrading === true && !cur.errorGrading) {
@@ -852,7 +904,7 @@ export class Repo {
       const next = { ...cur, ...patch };
       this.db
         .prepare(
-          `UPDATE exam SET kind = ?, number = ?, exam_date = ?, teacher = ?, scheme = ?, step_qp = ?, notes = ?, category_id = ?, error_grading = ?, per_task = ?, updated_at = ${NOW_SQL} WHERE id = ?`,
+          `UPDATE exam SET kind = ?, number = ?, exam_date = ?, teacher = ?, scheme = ?, step_qp = ?, notes = ?, category_id = ?, error_grading = ?, per_task = ?, rounding = ?, updated_at = ${NOW_SQL} WHERE id = ?`,
         )
         .run(
           next.kind.trim(),
@@ -865,8 +917,13 @@ export class Repo {
           categoryId,
           next.errorGrading ? 1 : 0,
           next.perTask ? 1 : 0,
+          next.rounding,
           id,
         );
+      // Resits share kind, number and category with their main exam.
+      this.db
+        .prepare(`UPDATE exam SET kind = ?, number = ?, category_id = ?, updated_at = ${NOW_SQL} WHERE parent_exam_id = ?`)
+        .run(next.kind.trim(), next.number.trim(), categoryId, id);
     });
   }
 
@@ -902,6 +959,7 @@ export class Repo {
   duplicateExam(id: number): number {
     return this.tx(() => {
       const e = this.examRow(id);
+      if (e.parentExamId !== null) throw new UserError('Ein Nachschreibtermin kann nicht dupliziert werden.');
       return this.createExam({
         courseId: e.courseId,
         kind: e.kind,
@@ -916,13 +974,17 @@ export class Repo {
         categoryId: e.categoryId,
         entryMode: e.entryMode,
         errorGrading: e.errorGrading,
+        rounding: e.rounding,
       });
     });
   }
 
+  /** Moves the exam (with its resits) into the recycle bin. */
   deleteExam(id: number): void {
     this.tx(() => {
-      this.examRow(id);
+      const e = this.examRow(id);
+      const cls = this.getClass(e.classId);
+      this.toTrash('exam', id, examTitle(e), `${cls.name} · ${e.subject}`);
       this.db.prepare('DELETE FROM exam WHERE id = ?').run(id);
     });
   }
@@ -1050,6 +1112,7 @@ export class Repo {
   setScores(examId: number, changes: ScoreChange[]): void {
     this.tx(() => {
       const exam = this.examRow(examId);
+      this.assertNotMoved(examId, changes.map((c) => c.studentId));
       const tasks = new Map(this.tasks(examId).map((t) => [t.id, t]));
       const status = new Map(
         (this.db.prepare('SELECT student_id, status FROM participation WHERE exam_id = ?').all(examId) as { student_id: number; status: ParticipationStatus }[]).map(
@@ -1105,6 +1168,7 @@ export class Repo {
   setTotals(examId: number, changes: TotalChange[]): void {
     this.tx(() => {
       const exam = this.examRow(examId);
+      this.assertNotMoved(examId, changes.map((c) => c.studentId));
       if (exam.entryMode !== 'points') throw new UserError('Diese Prüfung wird nur mit Noten bewertet.');
       const max = this.totalMax(examId);
       const status = new Map(
@@ -1136,6 +1200,7 @@ export class Repo {
   setErrors(examId: number, changes: ErrorChange[]): void {
     this.tx(() => {
       const exam = this.examRow(examId);
+      this.assertNotMoved(examId, changes.map((c) => c.studentId));
       if (!exam.errorGrading) throw new UserError('Diese Prüfung wird ohne Fehlerbewertung bewertet.');
       const status = new Map(
         (this.db.prepare('SELECT student_id, status FROM participation WHERE exam_id = ?').all(examId) as { student_id: number; status: ParticipationStatus }[]).map(
@@ -1165,6 +1230,7 @@ export class Repo {
   setMarks(examId: number, changes: MarkChange[]): void {
     this.tx(() => {
       const exam = this.examRow(examId);
+      this.assertNotMoved(examId, changes.map((c) => c.studentId));
       if (exam.entryMode !== 'grade') throw new UserError('Diese Prüfung wird mit Punkten bewertet.');
       const status = new Map(
         (this.db.prepare('SELECT student_id, status FROM participation WHERE exam_id = ?').all(examId) as { student_id: number; status: ParticipationStatus }[]).map(
@@ -1191,8 +1257,320 @@ export class Repo {
   }
 
   setParticipation(examId: number, studentId: number, status: ParticipationStatus): void {
-    const r = this.db.prepare('UPDATE participation SET status = ? WHERE exam_id = ? AND student_id = ?').run(status, examId, studentId);
-    if (r.changes === 0) throw new UserError('Schüler/in gehört nicht zu dieser Prüfung.');
+    this.tx(() => {
+      this.assertNotMoved(examId, [studentId]);
+      const r = this.db.prepare('UPDATE participation SET status = ? WHERE exam_id = ? AND student_id = ?').run(status, examId, studentId);
+      if (r.changes === 0) throw new UserError('Schüler/in gehört nicht zu dieser Prüfung.');
+    });
+  }
+
+  // ───────────── resits ─────────────
+
+  /** Students of a main exam who write one of its resits instead. */
+  movedStudentIds(examId: number): Set<number> {
+    return new Set(
+      (this.db.prepare('SELECT p.student_id FROM participation p JOIN exam e ON e.id = p.exam_id WHERE e.parent_exam_id = ?').all(examId) as { student_id: number }[]).map(
+        (r) => r.student_id,
+      ),
+    );
+  }
+
+  private assertNotMoved(examId: number, studentIds: number[]): void {
+    const moved = this.movedStudentIds(examId);
+    if (moved.size === 0) return;
+    const id = studentIds.find((x) => moved.has(x));
+    if (id === undefined) return;
+    const st = this.db.prepare('SELECT * FROM student WHERE id = ?').get(id) as StudentRow;
+    throw new UserError(`${studentName(st)} schreibt den Nachschreibtermin. Tragen Sie die Ergebnisse dort ein.`);
+  }
+
+  /** The student has points, a sum, errors or a mark in the exam. */
+  private hasResults(examId: number, studentId: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 WHERE EXISTS (SELECT 1 FROM score s JOIN task t ON t.id = s.task_id WHERE t.exam_id = @e AND s.student_id = @s)
+             OR EXISTS (SELECT 1 FROM mark WHERE exam_id = @e AND student_id = @s)
+             OR EXISTS (SELECT 1 FROM score_total WHERE exam_id = @e AND student_id = @s)
+             OR EXISTS (SELECT 1 FROM error_count WHERE exam_id = @e AND student_id = @s)`,
+        )
+        .get({ e: examId, s: studentId }) !== undefined
+    );
+  }
+
+  /**
+   * Adds a resit to a main exam: own date, teacher, point step, structure, error grading and
+   * rounding; kind, number, category, entry mode and grading system are the main exam's.
+   * The given students are moved into it.
+   */
+  createResit(input: NewResitInput): number {
+    return this.tx(() => {
+      const main = this.examRow(input.parentExamId);
+      if (main.parentExamId !== null) throw new UserError('Ein Nachschreibtermin kann keinen eigenen Nachschreibtermin haben.');
+      const scheme = this.getCourse(main.courseId).gradingSystem;
+      const errorGrading = main.entryMode === 'points' && input.errorGrading;
+      if (errorGrading && scheme !== 'LIN6') throw new UserError('Die Fehlerbewertung gibt es nur bei Noten 1–6.');
+      let structure: { label: string; maxQp: number }[] = [];
+      let perTask = true;
+      if (main.entryMode === 'points') {
+        if (input.structure === 'total') {
+          const max = input.totalMaxQp ?? 0;
+          if (!Number.isInteger(max) || max <= 0) throw new UserError('Bitte die Höchstpunktzahl eingeben.');
+          if (max % input.stepQp !== 0) throw new UserError(`Höchstpunktzahl: nur Schritte von ${formatQp(input.stepQp)} erlaubt`);
+          structure = [{ label: TOTAL_TASK_LABEL, maxQp: max }];
+          perTask = false;
+        } else if (input.structure === 'copy') {
+          structure = this.tasks(main.id).map((t) => ({ label: t.label, maxQp: t.maxQp }));
+          perTask = main.perTask;
+          const bad = structure.find((t) => t.maxQp % input.stepQp !== 0);
+          if (bad) throw new UserError(`Aufgabe ${bad.label} hat ${formatQp(bad.maxQp)} Punkte und passt nicht zum Punkteschritt ${formatQp(input.stepQp)}.`);
+        } else {
+          const n = input.taskCount;
+          if (!Number.isInteger(n) || n < 1) throw new UserError('Mindestens eine Aufgabe ist erforderlich.');
+          structure = Array.from({ length: n }, (_, i) => ({ label: String(i + 1), maxQp: Math.max(4, input.stepQp) }));
+        }
+      }
+      const id = Number(
+        this.db
+          .prepare(
+            `INSERT INTO exam(course_id, kind, number, exam_date, teacher, scheme, step_qp, category_id, entry_mode, error_grading, per_task, rounding, parent_exam_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            main.courseId,
+            main.kind,
+            main.number,
+            input.examDate,
+            input.teacher.trim(),
+            scheme,
+            input.stepQp,
+            main.categoryId,
+            main.entryMode,
+            errorGrading ? 1 : 0,
+            perTask ? 1 : 0,
+            input.rounding,
+            main.id,
+          ).lastInsertRowid,
+      );
+      const insT = this.db.prepare('INSERT INTO task(exam_id, position, label, max_qp) VALUES (?, ?, ?, ?)');
+      structure.forEach((t, i) => insT.run(id, i, t.label, t.maxQp));
+      this.moveToResit(id, input.studentIds);
+      return id;
+    });
+  }
+
+  /** Moves students of the main exam into its resit. Refused while they have results in the main exam. */
+  moveToResit(resitId: number, studentIds: number[]): void {
+    this.tx(() => {
+      const resit = this.examRow(resitId);
+      if (resit.parentExamId === null) throw new UserError('Das ist kein Nachschreibtermin.');
+      const mainId = resit.parentExamId;
+      const inMain = new Set((this.db.prepare('SELECT student_id FROM participation WHERE exam_id = ?').all(mainId) as { student_id: number }[]).map((r) => r.student_id));
+      const moved = this.movedStudentIds(mainId);
+      const ins = this.db.prepare("INSERT OR IGNORE INTO participation(exam_id, student_id, status) VALUES (?, ?, 'present')");
+      for (const sid of studentIds) {
+        const st = this.db.prepare('SELECT * FROM student WHERE id = ?').get(sid) as StudentRow | undefined;
+        if (!st || !inMain.has(sid)) throw new UserError('Schüler/in gehört nicht zu dieser Prüfung.');
+        if (moved.has(sid)) {
+          if (this.db.prepare('SELECT 1 FROM participation WHERE exam_id = ? AND student_id = ?').get(resitId, sid)) continue;
+          throw new UserError(`${studentName(st)} ist bereits einem anderen Nachschreibtermin zugeordnet.`);
+        }
+        if (this.hasResults(mainId, sid)) {
+          throw new UserError(`${studentName(st)} hat in der Prüfung bereits Ergebnisse. Löschen Sie diese zuerst, um sie bzw. ihn zum Nachschreibtermin zu verschieben.`);
+        }
+        ins.run(resitId, sid);
+      }
+      this.touchExam(resitId);
+    });
+  }
+
+  /** Moves students back from a resit into the main exam. Refused while they have results in the resit. */
+  moveBackFromResit(resitId: number, studentIds: number[]): void {
+    this.tx(() => {
+      const resit = this.examRow(resitId);
+      if (resit.parentExamId === null) throw new UserError('Das ist kein Nachschreibtermin.');
+      const del = this.db.prepare('DELETE FROM participation WHERE exam_id = ? AND student_id = ?');
+      for (const sid of studentIds) {
+        const st = this.db.prepare('SELECT * FROM student WHERE id = ?').get(sid) as StudentRow | undefined;
+        if (!st) throw new UserError('Schüler/in wurde nicht gefunden.');
+        if (this.hasResults(resitId, sid)) {
+          throw new UserError(`${studentName(st)} hat im Nachschreibtermin bereits Ergebnisse. Löschen Sie diese zuerst, um sie bzw. ihn zurückzuschieben.`);
+        }
+        del.run(resitId, sid);
+      }
+      this.touchExam(resitId);
+    });
+  }
+
+  // ───────────── recycle bin ─────────────
+
+  private toTrash(kind: TrashKind, id: number, title: string, context: string): void {
+    const payload = captureRows(this.db, kind, id);
+    this.db.prepare('INSERT INTO trash(kind, title, context, payload) VALUES (?, ?, ?, ?)').run(kind, title, context, JSON.stringify(payload));
+  }
+
+  private trashRows(): { id: number; kind: TrashKind; title: string; context: string; deleted_at: string; payload: string }[] {
+    return this.db.prepare('SELECT * FROM trash ORDER BY deleted_at DESC, id DESC').all() as {
+      id: number;
+      kind: TrashKind;
+      title: string;
+      context: string;
+      deleted_at: string;
+      payload: string;
+    }[];
+  }
+
+  trashItems(): TrashItem[] {
+    const retention = this.getSettings().trashRetention;
+    return this.trashRows().map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      title: r.title,
+      context: r.context,
+      deletedAt: r.deleted_at,
+      expiresAt: expiresAt(retention, new Date(r.deleted_at))?.toISOString() ?? null,
+      entries: payloadEntries(JSON.parse(r.payload) as TrashPayload),
+    }));
+  }
+
+  trashCount(): number {
+    return (this.db.prepare('SELECT COUNT(*) n FROM trash').get() as { n: number }).n;
+  }
+
+  /**
+   * Restores an item of the recycle bin. Refused (with the reason) when the class, subject or
+   * exam it belongs to is not there; then nothing changes.
+   */
+  restoreTrash(id: number): { kind: TrashKind; id: number; classId: number | null; courseId: number | null } {
+    return this.tx(() => {
+      const row = this.trashRows().find((r) => r.id === id);
+      if (!row) throw new UserError('Der Eintrag ist nicht mehr im Papierkorb.');
+      const payload = JSON.parse(row.payload) as TrashPayload;
+      const r = restoreRows(this.db, payload, (course: Row) => {
+        // The class may have got a subject of the same name meanwhile.
+        let name = course.subject as string;
+        for (let i = 1; this.db.prepare('SELECT 1 FROM course WHERE class_id = ? AND subject = ? COLLATE NOCASE').get(course.class_id, name); i++) {
+          name = `${course.subject as string} (wiederhergestellt${i > 1 ? ` ${i}` : ''})`;
+        }
+        course.subject = name;
+      });
+      if ('missingParent' in r) throw new UserError(this.missingParentText(row.title, r.missingParent.table, r.missingParent.id));
+      this.handOver(id, r.skipped);
+      const newId = r.rootId;
+      let classId: number | null = null;
+      let courseId: number | null = null;
+      if (payload.kind === 'class') classId = newId;
+      if (payload.kind === 'course') {
+        courseId = newId;
+        classId = this.getCourse(newId).classId;
+      }
+      if (payload.kind === 'student') {
+        const st = this.db.prepare('SELECT * FROM student WHERE id = ?').get(newId) as StudentRow;
+        classId = st.class_id;
+        // Exams added to the student's subjects meanwhile: the student takes part, as a member does.
+        this.db
+          .prepare(
+            "INSERT OR IGNORE INTO participation(exam_id, student_id, status) SELECT e.id, m.student_id, 'present' FROM course_student m JOIN exam e ON e.course_id = m.course_id WHERE m.student_id = ? AND e.parent_exam_id IS NULL",
+          )
+          .run(newId);
+      }
+      if (payload.kind === 'exam') {
+        const e = this.examRow(newId);
+        courseId = e.courseId;
+        classId = e.classId;
+        if (e.categoryId === null && e.parentExamId === null) {
+          this.db.prepare('UPDATE exam SET category_id = ? WHERE id = ?').run(this.categories(e.courseId)[0]?.id ?? null, newId);
+        }
+        if (e.parentExamId === null) {
+          // Students who joined the subject meanwhile take part, as in any exam of the subject.
+          this.db
+            .prepare("INSERT OR IGNORE INTO participation(exam_id, student_id, status) SELECT ?, student_id, 'present' FROM course_student WHERE course_id = ?")
+            .run(newId, e.courseId);
+        } else {
+          // A resit restored on its own: its students must not have results in the main exam meanwhile.
+          for (const st of this.examStudents(newId)) {
+            if (this.hasResults(e.parentExamId, st.id)) {
+              throw new UserError(
+                `Der Nachschreibtermin kann nicht wiederhergestellt werden: ${studentName(st)} hat inzwischen Ergebnisse in der Prüfung. Löschen Sie diese zuerst.`,
+              );
+            }
+          }
+          const others = this.db
+            .prepare('SELECT p.student_id FROM participation p JOIN exam e ON e.id = p.exam_id WHERE e.parent_exam_id = ? AND e.id <> ? AND p.student_id IN (SELECT student_id FROM participation WHERE exam_id = ?)')
+            .get(e.parentExamId, newId, newId);
+          if (others) throw new UserError('Der Nachschreibtermin kann nicht wiederhergestellt werden: Eine Schülerin bzw. ein Schüler ist inzwischen einem anderen Nachschreibtermin zugeordnet.');
+        }
+      }
+      this.db.prepare('DELETE FROM trash WHERE id = ?').run(id);
+      return { kind: payload.kind, id: newId, classId, courseId };
+    });
+  }
+
+  /**
+   * Rows that could not be restored because a row they reference is itself in the bin go into
+   * that bin entry; they come back when it is restored. Rows whose reference is gone for good
+   * are dropped (as the delete of that reference would have done).
+   */
+  private handOver(exceptId: number, skipped: { table: TrashTable; row: Row; missing: { table: TrashTable; id: number } }[]): void {
+    if (skipped.length === 0) return;
+    const items = this.trashRows()
+      .filter((r) => r.id !== exceptId)
+      .map((r) => ({ id: r.id, p: JSON.parse(r.payload) as TrashPayload, changed: false }));
+    for (const s of skipped) {
+      const target = items.find((it) => (it.p.rows[s.missing.table] ?? []).some((x) => x.id === s.missing.id));
+      if (!target) continue;
+      (target.p.rows[s.table] ??= []).push(s.row);
+      target.changed = true;
+    }
+    const up = this.db.prepare('UPDATE trash SET payload = ? WHERE id = ?');
+    for (const it of items) if (it.changed) up.run(JSON.stringify(it.p), it.id);
+  }
+
+  private missingParentText(title: string, table: string, id: number): string {
+    const what = table === 'school_class' ? 'die Klasse' : table === 'course' ? 'das Fach' : table === 'exam' ? 'die Prüfung' : 'den Eintrag';
+    for (const r of this.trashRows()) {
+      const p = JSON.parse(r.payload) as TrashPayload;
+      if ((p.rows[table as keyof TrashPayload['rows']] ?? []).some((x) => x.id === id)) {
+        return `„${title}“ kann erst wiederhergestellt werden, wenn ${what} „${r.title}“ aus dem Papierkorb wiederhergestellt ist.`;
+      }
+    }
+    return `„${title}“ kann nicht wiederhergestellt werden, weil ${what}, zu der bzw. dem es gehörte, endgültig gelöscht ist.`;
+  }
+
+  /** Erases one item for good (the caller runs secureCleanup). Returns the last names it contained. */
+  eraseTrash(id: number): string[] {
+    return this.tx(() => {
+      const row = this.db.prepare('SELECT payload FROM trash WHERE id = ?').get(id) as { payload: string } | undefined;
+      if (!row) throw new UserError('Der Eintrag ist nicht mehr im Papierkorb.');
+      this.db.prepare('DELETE FROM trash WHERE id = ?').run(id);
+      return namesIn(row.payload);
+    });
+  }
+
+  /** Erases every item (the caller runs secureCleanup). Returns the last names they contained. */
+  emptyTrash(): string[] {
+    return this.tx(() => {
+      const names = this.trashRows().flatMap((r) => namesIn(r.payload));
+      this.db.prepare('DELETE FROM trash').run();
+      return names;
+    });
+  }
+
+  /** Erases the items whose retention period has ended. Returns how many were erased. */
+  purgeTrash(now = new Date()): number {
+    return this.tx(() => {
+      const retention = this.getSettings().trashRetention;
+      const del = this.db.prepare('DELETE FROM trash WHERE id = ?');
+      let n = 0;
+      for (const r of this.trashRows()) {
+        const end = expiresAt(retention, new Date(r.deleted_at));
+        if (end !== null && end.getTime() <= now.getTime()) {
+          del.run(r.id);
+          n++;
+        }
+      }
+      return n;
+    });
   }
 
   // ───────────── maintenance ─────────────

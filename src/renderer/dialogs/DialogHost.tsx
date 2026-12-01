@@ -4,6 +4,9 @@ import { ClassDialog } from './ClassDialog';
 import { CourseDialog } from './CourseDialog';
 import { BackupExportDialog, BackupImportDialog, CorruptDialog, WipeDialog } from './DataDialogs';
 import { DeleteClassDialog, DeleteCourseDialog, DeleteExamDialog, DeleteStudentsDialog } from './DeleteDialogs';
+import { ExportDialog } from './ExportDialog';
+import { ResitDialog } from './ResitDialog';
+import { EraseTrashDialog } from '../views/TrashView';
 import { FullKeyDialog } from './FullKeyDialog';
 import { NewExamDialog } from './NewExamDialog';
 import { OnboardingDialog } from './OnboardingDialog';
@@ -42,8 +45,16 @@ export function DialogHost(): React.JSX.Element | null {
       return <DeleteExamDialog examId={d.examId} onClose={close} />;
     case 'deleteStudents':
       return <DeleteStudentsDialog ids={d.ids} onClose={close} />;
+    case 'newResit':
+      return <ResitDialog examId={d.examId} studentIds={d.studentIds} onClose={close} />;
+    case 'export':
+      return <ExportDialog target={d.target} onClose={close} />;
+    case 'eraseTrash':
+      return <EraseTrashDialog id={d.id} title={d.title} onClose={close} />;
+    case 'emptyTrash':
+      return <EraseTrashDialog id={null} title="" onClose={close} />;
     case 'fullKey':
-      return <FullKeyDialog onClose={close} />;
+      return <FullKeyDialog examId={d.examId} onClose={close} />;
     case 'storageLocation':
       return <LocationDialog onClose={close} />;
     case 'encrypt':

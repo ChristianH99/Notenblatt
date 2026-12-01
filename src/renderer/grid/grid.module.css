@@ -330,3 +330,12 @@
 .table thead th.errHead {
   background: var(--c-err-head);
 }
+
+/* Students moved to a resit: greyed like absent rows (.absent); the result column points to the resit. */
+.moved .absentTag {
+  color: var(--c-accent);
+}
+.movedResult {
+  color: var(--c-text-2) !important;
+  font-weight: var(--fw-regular);
+}

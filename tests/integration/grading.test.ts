@@ -312,10 +312,13 @@ describe('error grading', () => {
     // Albers: points 2,7, 4 errors 2,2 → 2,45 → truncated (default) 2,4. Brandt has no errors yet → no result in the overview.
     const o = buildOverview(repo.overview(c));
     expect(o.rows.map((r) => r.cells[0]!.text)).toEqual(['2,4', '']);
-    // Points : errors = 3 : 1 → (3·2,7 + 2,2) / 4 = 2,575 → kaufmännisch 2,6, abgeschnitten 2,5
+    // Points : errors = 3 : 1 → (3·2,7 + 2,2) / 4 = 2,575 → kaufmännisch 2,6, abgeschnitten 2,5.
+    // The combined grade is rounded by the exam's rule; the course's rule is only the final rounding.
     repo.updateCourseGrading(c, { pointsWeightC: 300, rounding: 'half_up' });
+    expect(buildOverview(repo.overview(c)).rows[0]!.cells[0]!.text).toBe('2,5');
+    repo.updateExam(e, { rounding: 'half_up' });
     expect(buildOverview(repo.overview(c)).rows[0]!.cells[0]!.text).toBe('2,6');
-    repo.updateCourseGrading(c, { rounding: 'truncate' });
+    repo.updateExam(e, { rounding: 'truncate' });
     expect(buildOverview(repo.overview(c)).rows[0]!.cells[0]!.text).toBe('2,5');
     expect(() => repo.updateCourseGrading(c, { errorsWeightC: 0 })).toThrow(/0,01 und 100/);
     repo.setErrors(e, [{ studentId: a, halfErrors: null }]);

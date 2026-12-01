@@ -12,6 +12,7 @@ import { ExamView } from './ExamView';
 import { HelpView } from './HelpView';
 import { RetentionView } from './RetentionView';
 import { SettingsView } from './SettingsView';
+import { TrashView } from './TrashView';
 import { WelcomeView } from './WelcomeView';
 import s from './shell.module.css';
 
@@ -27,6 +28,7 @@ function Logo(): React.JSX.Element {
 function Nav({ compact, overlay, onPicked }: { compact: boolean; overlay?: boolean; onPicked?: () => void }): React.JSX.Element {
   const tree = useStore((st) => st.tree);
   const route = useStore((st) => st.route);
+  const trashCount = useStore((st) => st.trashCount);
   const years = useMemo(() => {
     const m = new Map<string, typeof tree>();
     for (const c of tree) m.set(c.schoolYear, [...(m.get(c.schoolYear) ?? []), c]);
@@ -47,6 +49,14 @@ function Nav({ compact, overlay, onPicked }: { compact: boolean; overlay?: boole
           tip="Neue Prüfung"
           disabled={courses.length === 0}
           onClick={newExam}
+        />
+        <span className={s.railSpacer} />
+        <Button
+          variant="quiet"
+          icon="delete"
+          tip={trashCount ? `Papierkorb (${trashCount})` : 'Papierkorb'}
+          pressed={route.view === 'trash'}
+          onClick={() => navigate({ view: 'trash' })}
         />
       </nav>
     );
@@ -118,6 +128,21 @@ function Nav({ compact, overlay, onPicked }: { compact: boolean; overlay?: boole
             ))}
           </div>
         ))}
+      </div>
+      <div className={s.navFooter}>
+        <button
+          type="button"
+          className={`${s.navItem} ${route.view === 'trash' ? s.active : ''}`}
+          onClick={() => navigate({ view: 'trash' })}
+          aria-current={route.view === 'trash' ? 'page' : undefined}
+          data-testid="nav-trash"
+        >
+          <span className={s.navIconBox}>
+            <Icon name="delete" />
+          </span>
+          Papierkorb
+          {trashCount > 0 && <span className={s.navCount}>{trashCount}</span>}
+        </button>
       </div>
     </nav>
   );
@@ -248,6 +273,9 @@ export function Shell(): React.JSX.Element {
       break;
     case 'retention':
       content = <RetentionView />;
+      break;
+    case 'trash':
+      content = <TrashView />;
       break;
     default:
       content = <WelcomeView />;

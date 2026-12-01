@@ -8,17 +8,23 @@ interface ExamLike {
   number: string;
   subject: string;
   examDate: string;
+  /** Set for a resit: its date is its own, kind and number are those of the main exam. */
+  parentExamId?: number | null;
 }
+
+export const RESIT_LABEL = 'Nachschreibtermin';
+
+const isResit = (e: { parentExamId?: number | null }): boolean => e.parentExamId !== undefined && e.parentExamId !== null;
 
 function numberBare(n: string): string {
   return n.trim().replace(/\.+$/, '');
 }
 
-/** "Kurzarbeit 2 · Biologie · 19.03.2025" */
+/** "Kurzarbeit 2 · Biologie · 19.03.2025"; a resit: "Kurzarbeit 2 · Nachschreibtermin · Biologie · 26.03.2025". */
 export function examTitle(e: ExamLike): string {
   const nr = numberBare(e.number);
   const head = nr ? `${e.kind} ${nr}` : e.kind;
-  return [head, e.subject, formatDateDe(e.examDate)].filter((p) => p.trim() !== '').join(' · ');
+  return [head, isResit(e) ? RESIT_LABEL : '', e.subject, formatDateDe(e.examDate)].filter((p) => p.trim() !== '').join(' · ');
 }
 
 /** "Kurzarbeit 2 · 19.03.2025" – without the subject, for lists inside a course. */
@@ -48,6 +54,6 @@ export function clean(s: string): string {
 export function exportBaseName(e: ExamLike, className: string, suffix = ''): string {
   const nr = numberBare(e.number);
   const kind = clean(nr ? `${e.kind}-${nr}` : e.kind);
-  const parts = [e.examDate, clean(className), clean(e.subject), kind].filter((p) => p !== '');
+  const parts = [e.examDate, clean(className), clean(e.subject), kind, isResit(e) ? RESIT_LABEL : ''].filter((p) => p !== '');
   return parts.join('_') + suffix;
 }

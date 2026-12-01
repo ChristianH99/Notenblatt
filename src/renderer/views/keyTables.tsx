@@ -132,6 +132,25 @@ export function KeyFigures({ exam, stats }: { exam: ExamData; stats: ExamStats }
   );
 }
 
+/**
+ * Figures of the main exam including its resits: participants, average, distribution and share of
+ * low grades over all students; points figures stay those of the main sheet.
+ */
+export function withResits(sheet: ExamStats, combined: ExamStats): ExamStats {
+  if (sheet === combined) return sheet;
+  return {
+    ...sheet,
+    participants: combined.participants,
+    listed: combined.listed,
+    absent: combined.absent,
+    gradeAvgHundredths: combined.gradeAvgHundredths,
+    counts: combined.counts,
+    groupCounts: combined.groupCounts,
+    groupPctTenths: combined.groupPctTenths,
+    lowPctTenths: combined.lowPctTenths,
+  };
+}
+
 export function chartBars(exam: ExamData, stats: ExamStats): Bar[] {
   if (exam.exam.scheme === 'NP15') {
     return Array.from({ length: 16 }, (_, i) => {

@@ -17,7 +17,10 @@ export const ROUNDING_OPTIONS: { value: RoundingRule; label: string }[] = [
 /** Grading rules of a course, or of the template for new courses. */
 export interface GradingRules {
   gradingSystem: Scheme;
+  /** Final rounding: averages per category, overall average and final mark. */
   rounding: RoundingRule;
+  /** Template only: rounding of new exams (exam average, combined grade of error grading). */
+  examRounding?: RoundingRule;
   showFinal: boolean;
   finalDigits: RoundingDigits;
   pointsWeightC: number;
@@ -39,7 +42,8 @@ export function WeightInput({ id, label, value, onCommit }: { id: string; label:
 
 /**
  * Form rows (for a formGrid) for grading system, rounding, final mark and the error weights.
- * Ids are `${idPrefix}-system`, `-rounding`, `-final`, `-wpoints`, `-werrors`.
+ * Ids are `${idPrefix}-system`, `-examrounding` (template only), `-rounding` (final rounding),
+ * `-final`, `-wpoints`, `-werrors`.
  * `beforeErrorWeights`: extra rows between the final mark and the error weights.
  */
 export function GradingRuleFields({
@@ -63,14 +67,36 @@ export function GradingRuleFields({
         <option value="NP15">Notenpunkte 0–15</option>
         <option value="LIN6">Noten 1,0–6,0 (linear)</option>
       </Select>
-      <label htmlFor={`${idPrefix}-rounding`}>Rundung</label>
-      <Select id={`${idPrefix}-rounding`} value={value.rounding} onChange={(e) => onChange({ rounding: e.target.value as RoundingRule })}>
-        {ROUNDING_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </Select>
+      {value.examRounding !== undefined && (
+        <>
+          <label htmlFor={`${idPrefix}-examrounding`}>Rundung neuer Prüfungen</label>
+          <span>
+            <Select id={`${idPrefix}-examrounding`} value={value.examRounding} onChange={(e) => onChange({ examRounding: e.target.value as RoundingRule })}>
+              {ROUNDING_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+            <span className={s.muted} style={{ display: 'block', marginTop: 4 }}>
+              Ø der Prüfung und Note aus Punkten und Fehlern. Bestehende Prüfungen behalten ihre Rundung; jede Prüfung lässt sich einzeln umstellen.
+            </span>
+          </span>
+        </>
+      )}
+      <label htmlFor={`${idPrefix}-rounding`}>Rundung Endnote</label>
+      <span>
+        <Select id={`${idPrefix}-rounding`} value={value.rounding} onChange={(e) => onChange({ rounding: e.target.value as RoundingRule })}>
+          {ROUNDING_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+        <span className={s.muted} style={{ display: 'block', marginTop: 4 }}>
+          Ø je Kategorie, Ø gesamt und Endnote{value.examRounding === undefined ? '. Die Rundung der einzelnen Prüfungen wird in der Prüfung eingestellt.' : ' neuer Fächer.'}
+        </span>
+      </span>
       <label htmlFor={`${idPrefix}-final`}>Endnote</label>
       <Select
         id={`${idPrefix}-final`}

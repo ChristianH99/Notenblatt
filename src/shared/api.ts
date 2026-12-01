@@ -20,6 +20,7 @@ import type {
   ExamPatch,
   NameInput,
   NewExamInput,
+  NewResitInput,
   ParticipationStatus,
   PrintMode,
   ScoreChange,
@@ -28,6 +29,8 @@ import type {
   Student,
   StudentDeletionInfo,
   TaskSnapshot,
+  TrashItem,
+  TrashKind,
 } from './types';
 
 export type SettingKey =
@@ -41,10 +44,18 @@ export type SettingKey =
   | 'defaultGradingSystem'
   | 'categoryTemplate'
   | 'defaultRounding'
+  | 'defaultExamRounding'
   | 'defaultShowFinal'
   | 'defaultRoundingDigits'
   | 'defaultPointsWeightC'
-  | 'defaultErrorsWeightC';
+  | 'defaultErrorsWeightC'
+  | 'trashRetention';
+
+/**
+ * Protection of an exported PDF or Excel file: null = without password; otherwise the password
+ * needed to open it (standard PDF security / Excel file encryption, AES-256).
+ */
+export type ExportPassword = string | null;
 
 export interface DirChoice {
   dir: string;
@@ -117,6 +128,7 @@ export interface ApiMethods {
   'totals.set': (a: { examId: number; changes: TotalChange[] }) => ExamData;
   'errors.set': (a: { examId: number; changes: ErrorChange[] }) => ExamData;
   'output.overviewCsv': (a: { courseId: number }) => string | null;
+  'output.overviewXlsx': (a: { courseId: number; password: ExportPassword }) => string | null;
   'storage.info': (a: void) => StorageInfo;
   'storage.chooseDir': (a: void) => DirChoice | null;
   'storage.relocate': (a: { dir: string | null; overwrite: boolean }) => StorageState;
@@ -134,12 +146,23 @@ export interface ApiMethods {
   'students.update': (a: { id: number; lastName: string; firstName: string }) => void;
   'students.deletionInfo': (a: { ids: number[] }) => StudentDeletionInfo;
   'students.delete': (a: { ids: number[] }) => void;
+  /** One sheet: a main exam (with its resits) or a single resit. Mutations return the page (main exam). */
   'exams.get': (a: { id: number }) => ExamData | null;
   'exams.create': (a: NewExamInput) => number;
   'exams.update': (a: { id: number; patch: ExamPatch }) => ExamData;
   'exams.duplicate': (a: { id: number }) => number;
   'exams.delete': (a: { id: number }) => void;
   'exams.all': (a: void) => ExamPick[];
+  /** Adds a resit to a main exam; returns the main exam with its resits. */
+  'exams.createResit': (a: NewResitInput) => { data: ExamData; resitId: number };
+  'exams.moveToResit': (a: { resitId: number; studentIds: number[] }) => ExamData;
+  'exams.moveBack': (a: { resitId: number; studentIds: number[] }) => ExamData;
+  'trash.list': (a: void) => TrashItem[];
+  'trash.restore': (a: { id: number }) => { kind: TrashKind; id: number; classId: number | null; courseId: number | null };
+  'trash.erase': (a: { id: number }) => void;
+  'trash.empty': (a: void) => void;
+  /** Erases what has been in the bin longer than the retention period; returns how many. */
+  'trash.purge': (a: void) => number;
   'tasks.add': (a: { examId: number; position: number }) => { data: ExamData; taskId: number };
   'tasks.update': (a: { id: number; label?: string; maxQp?: number }) => ExamData;
   'tasks.move': (a: { id: number; position: number }) => ExamData;
@@ -149,8 +172,9 @@ export interface ApiMethods {
   'scores.set': (a: { examId: number; changes: ScoreChange[] }) => ExamData;
   'participation.set': (a: { examId: number; studentId: number; status: ParticipationStatus }) => ExamData;
   'output.print': (a: { examId: number; mode: PrintMode }) => void;
-  'output.pdf': (a: { examId: number; mode: PrintMode }) => string | null;
+  'output.pdf': (a: { examId: number; mode: PrintMode; password: ExportPassword }) => string | null;
   'output.csv': (a: { examId: number }) => string | null;
+  'output.xlsx': (a: { examId: number; password: ExportPassword }) => string | null;
   'print.ready': (a: void) => void;
   'backup.export': (a: { password: string }) => string | null;
   'backup.pick': (a: void) => string | null;

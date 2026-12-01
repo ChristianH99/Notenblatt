@@ -39,6 +39,9 @@ export function CourseOverview({ courseId }: { courseId: number }): React.JSX.El
             Note „{oral.name}“ eintragen
           </Button>
         )}
+        <Button icon="table" onClick={() => useStore.setState({ dialog: { kind: 'export', target: { format: 'overviewXlsx', courseId } } })}>
+          Excel…
+        </Button>
         <Button
           icon="arrowDownload"
           onClick={() =>
