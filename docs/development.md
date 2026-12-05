@@ -74,7 +74,11 @@ Generated folders (`out/`, `dist/`, `coverage/`, `test-results/`, `playwright-re
 - **Electron** supports only its three latest major versions (a new major roughly every 8 weeks), so each Electron major gets about six months of security fixes. Take Electron major PRs at least every few months and before a release: run the full suite including E2E, check the [breaking changes](https://www.electronjs.org/docs/latest/breaking-changes), and smoke-test an installer from a pre-release.
 - **`@types/node`** matches the Node.js version bundled with Electron (Electron 45 → Node 24), not the tooling's Node; update it together with Electron. Dependabot ignores its majors.
 - **TypeScript** stays below 7 until typescript-eslint supports it ([decisions.md](decisions.md), entry 2); Dependabot ignores its majors.
-- **`overrides`** in `package.json` lifts `minimatch` 9.x/10.x (used by ESLint and electron-builder) to 11.0.5 for a moderate advisory (GHSA-g3hv-75wg-m249) that their version ranges cannot pick up. Remove the override once those packages depend on a fixed `minimatch` themselves; `npm audit` must stay clean.
+- **`overrides`** in `package.json` (dev tooling only; nothing of it is shipped):
+  - `minimatch` 7.4.0–11.0.7 (used by ESLint, typescript-eslint and electron-builder) → 11.0.10, for advisories GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw and GHSA-c859-jr93-m5j4 that their version ranges cannot pick up.
+  - `tar` 7.5.22–7.x (used by electron-builder and node-gyp) → 8.0.4, for GHSA-25mm-r35j-6hgm, which has no fixed 7.x release. tar 8 still offers the CommonJS `extract`/`create` these tools call; an installer build (`electron-builder --win nsis --x64`, which unpacks a `.tar.gz`) was checked with it.
+
+  Remove an override once the tools depend on a fixed version themselves; `npm audit` must stay clean.
 - **New runtime dependency?** Run `npm run licenses` and commit `THIRD_PARTY_NOTICES.md`; CI fails otherwise. The script stops with an error if a shipped package has no license file.
 
 ## Licenses and third-party notices
