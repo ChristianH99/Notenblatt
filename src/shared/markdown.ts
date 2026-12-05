@@ -15,10 +15,12 @@ export type Block =
 
 /** Inline markup → spans. Links keep their text, HTML tags and images are dropped. */
 export function parseInline(src: string): Inline[] {
-  const s = src
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/<\/?[a-z][^>]*>/gi, '');
+  let s = src.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  // Strip tags until nothing changes, so nested tags like `<<b>script>` leave nothing behind.
+  for (let prev = ''; prev !== s; ) {
+    prev = s;
+    s = s.replace(/<\/?[a-z][^>]*>/gi, '');
+  }
   const out: Inline[] = [];
   const push = (kind: Inline['kind'], text: string): void => {
     if (!text) return;

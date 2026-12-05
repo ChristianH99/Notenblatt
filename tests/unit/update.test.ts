@@ -127,6 +127,7 @@ describe('release notes markdown', () => {
       { kind: 'em', text: 'schräg' },
     ]);
     expect(parseInline('Siehe [Hilfe](https://x.y) ![Bild](a.png) <b>x</b>')).toEqual([{ kind: 'text', text: 'Siehe Hilfe Bild x' }]);
+    expect(parseInline('a <<b>script>b')).toEqual([{ kind: 'text', text: 'a b' }]);
     expect(parseInline('snake_case_name bleibt')).toEqual([{ kind: 'text', text: 'snake_case_name bleibt' }]);
     expect(parseInline('')).toEqual([]);
   });
