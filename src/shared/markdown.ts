@@ -46,7 +46,7 @@ const FENCE = /^\s*```/;
 /**
  * Splits bilingual release notes at the first `<!-- en -->` line outside a fenced code block.
  * Without the marker the whole text is German and `en` is null. The app shows `de` (or `en`
- * if there is no German part); the website shows the part of its language.
+ * if there is no German part).
  */
 export function splitReleaseNotes(md: string): { de: string; en: string | null } {
   let inFence = false;

@@ -19,8 +19,8 @@ function Spans({ content }: { content: Inline[] }): React.JSX.Element {
 
 /**
  * Release notes from GitHub, shown as text (headings, lists, emphasis); links are not followed.
- * Only the German part: an English part after `<!-- en -->` is for the website (shown here
- * only when there is no German part, rather than claiming there are no notes).
+ * Only the German part: an English part after `<!-- en -->` is not shown here (except
+ * when there is no German part, rather than claiming there are no notes).
  */
 export function ReleaseNotes({ markdown }: { markdown: string }): React.JSX.Element {
   const parts = splitReleaseNotes(markdown);

@@ -9,9 +9,7 @@
   },
   "include": [
     "tests/e2e/**/*.ts",
-    "tests/site/**/*.ts",
     "tests/fixtures/**/*.ts",
-    "playwright.config.ts",
-    "playwright.site.config.ts"
+    "playwright.config.ts"
   ]
 }
